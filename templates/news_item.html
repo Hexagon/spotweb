@@ -5,16 +5,17 @@
   {%- if news_country %} &rsaquo; <a href="/news/{{ news_country }}">{{ t("countries." ~ news_country) }}</a>{% endif %}
 </nav>
 <article class="card pad prose news-article">
-  <h1 class="h2">{{ item.title }}</h1>
+  <h1 class="h2"{% if item.foreign %} lang="{{ item.text_lang_tag }}"{% endif %}>{{ item.title }}</h1>
   <p class="news-meta muted small">
     {%- if item.ai_generated %}<span class="news-tag news-ai">{{ t("pages.news.ai_badge") }}</span>{% endif %}
+    {%- if item.foreign %}<span class="news-tag news-lang">{{ item.text_lang|upper }}</span>{% endif %}
     <time datetime="{{ item.published_iso }}">{{ t("pages.news.published") }} {{ item.published }}</time>
   </p>
   {%- if item.ai_generated %}
   <p class="news-ai-note small" role="note">{{ t("pages.news.ai_note") }}</p>
   {%- endif %}
   {%- for p in item.html %}
-  <p>{{ p|safe }}</p>
+  <p{% if item.foreign %} lang="{{ item.text_lang_tag }}"{% endif %}>{{ p|safe }}</p>
   {%- endfor %}
   {%- if zone %}
   <p><a class="btn" href="{{ zone.url|attr }}">{{ t("pages.news.zone_link")|replace("{area}", zone.name) }} &rsaquo;</a></p>

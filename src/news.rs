@@ -206,6 +206,34 @@ pub fn languages(item: &NewsRow) -> Vec<&'static str> {
         .collect()
 }
 
+/// Which text to show when an item is not written in the visitor's language
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fallback {
+    /// Only the visitor's language
+    None,
+    /// The visitor's language, or else English
+    English,
+    /// The visitor's language, or else English, or else the first language it has
+    Any,
+}
+
+/// Language to show an item's text in for a visitor reading `lang`, if any
+pub fn text_lang(item: &NewsRow, lang: &str, fallback: Fallback) -> Option<&'static str> {
+    let langs = languages(item);
+    if let Some(l) = langs.iter().find(|l| **l == lang) {
+        return Some(l);
+    }
+    match fallback {
+        Fallback::None => None,
+        Fallback::English => langs.iter().find(|l| **l == "en").copied(),
+        Fallback::Any => langs
+            .iter()
+            .find(|l| **l == "en")
+            .or(langs.first())
+            .copied(),
+    }
+}
+
 /// Whether the item's text was written by an AI system
 pub fn ai_generated(item: &NewsRow) -> bool {
     item.data

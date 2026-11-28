@@ -62,6 +62,27 @@ async fn get(app: &App, uri: &str) -> (StatusCode, String, axum::http::HeaderMap
     (status, String::from_utf8_lossy(&body).to_string(), headers)
 }
 
+async fn get_with_lang_cookie(
+    app: &App,
+    uri: &str,
+    lang: &str,
+) -> (StatusCode, String, axum::http::HeaderMap) {
+    let res = super::router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("cookie", format!("lang={lang}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&body).to_string(), headers)
+}
+
 #[tokio::test]
 async fn spot_api_shape() {
     let app = test_app();
@@ -1509,6 +1530,21 @@ async fn pushed_news_shown() {
         !body.contains("AI-generated"),
         "no AI badge without the flag"
     );
+    // English-only news is shown in English on the start page of other languages
+    let (_, body, _) = get(&app, "/?lang=sv").await;
+    assert!(
+        body.contains("Windy week in Europe"),
+        "English fallback on the start page"
+    );
+    assert!(body.contains(r#"lang="en""#));
+    assert!(body.contains("/news?all_langs=1"), "links to all languages");
+    let (_, body, _) = get(&app, "/news?lang=sv").await;
+    assert!(!body.contains("Windy week in Europe"), "own language only");
+    assert!(body.contains("Visa även nyheter på andra språk"));
+    let (_, body, _) = get(&app, "/news?lang=sv&all_langs=1").await;
+    assert!(body.contains("Windy week in Europe"), "all languages");
+    assert!(body.contains("noindex"));
+    assert!(body.contains(r#"aria-checked="true""#));
 
     let (_, body, _) = get(&app, "/sitemap.xml").await;
     assert!(body.contains("https://example.test/news/sv?lang=fi"));
@@ -1612,6 +1648,18 @@ async fn news_push_is_local_only() {
         !body.contains("Elpriset i vinter"),
         "not listed in other languages"
     );
+    let (_, body, _) = get(&app, "/news/sv?lang=en&all_langs=1").await;
+    assert!(
+        body.contains("Elpriset i vinter"),
+        "listed with the switch on"
+    );
+    assert!(body.contains(r#"lang="sv""#));
+    // Followed from a list without `?lang=`: shown in Swedish, the page stays in German
+    let (s, body, h) = get_with_lang_cookie(&app, &format!("/news/{id}"), "de").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Elpriset i vinter"));
+    assert!(body.contains(&format!("/news/{id}?lang=sv")), "canonical");
+    assert!(h.get("set-cookie").is_none(), "site language kept");
 
     let (s, _) = send(
         local(),
