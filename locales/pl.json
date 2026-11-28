@@ -482,6 +482,8 @@
       "by_country": "Aktualności według kraju",
       "global": "Europa",
       "zone_link": "Ceny prądu {area} dziś i jutro",
+      "ai_badge": "Wygenerowane przez AI",
+      "ai_note": "Ten artykuł został napisany przez system AI na podstawie danych cenowych i rynkowych. Może zawierać błędy.",
       "date": "{d}.{m}.{y}"
     }
   }

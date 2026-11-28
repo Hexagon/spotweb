@@ -482,6 +482,8 @@
       "by_country": "Nyheter per land",
       "global": "Europa",
       "zone_link": "Elpriset i {area} idag och imorgon",
+      "ai_badge": "AI-genererad",
+      "ai_note": "Artikeln är skriven av ett AI-system utifrån pris- och marknadsdata. Den kan innehålla fel.",
       "date": "{d} {month} {y}"
     }
   }

@@ -6,9 +6,13 @@
 </nav>
 <article class="card pad prose news-article">
   <h1 class="h2">{{ item.title }}</h1>
-  <p class="muted small">
+  <p class="news-meta muted small">
+    {%- if item.ai_generated %}<span class="news-tag news-ai">{{ t("pages.news.ai_badge") }}</span>{% endif %}
     <time datetime="{{ item.published_iso }}">{{ t("pages.news.published") }} {{ item.published }}</time>
   </p>
+  {%- if item.ai_generated %}
+  <p class="news-ai-note small" role="note">{{ t("pages.news.ai_note") }}</p>
+  {%- endif %}
   {%- for p in item.html %}
   <p>{{ p|safe }}</p>
   {%- endfor %}

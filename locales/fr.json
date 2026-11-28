@@ -482,6 +482,8 @@
       "by_country": "Actualités par pays",
       "global": "Europe",
       "zone_link": "Prix de l'électricité {area} aujourd'hui et demain",
+      "ai_badge": "Généré par IA",
+      "ai_note": "Cet article a été rédigé par un système d'IA à partir de données de prix et de marché. Il peut contenir des erreurs.",
       "date": "{d} {month} {y}"
     }
   }

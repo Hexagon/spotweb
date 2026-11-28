@@ -58,9 +58,9 @@ Adds an item, or replaces the one with the same `day` and `slug`. The first publ
 | `importance` | no | 1 routine (not indexed), 2 notable (default), 3 important (highlighted) |
 | `published` | no | ms since the epoch, default now, at most a day ahead |
 | `facts` | no | any JSON, kept with the item and returned by `/api/v2/news` |
-| `ai_generated` | no | `true` when the text was written by an AI system, default `false`; returned by `/api/v2/news` |
+| `ai_generated` | no | `true` when the text was written by an AI system, default `false`; shown as an "AI-generated" label on the site and returned by `/api/v2/news` |
 
-Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed.
+Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed. When there are fewer global items than the start page box holds, it is filled up with the latest country and zone items in the visitor's language.
 With them it appears for that country or zone only.
 
 **An item is only shown in the languages it has texts for.** Lists and feeds in other languages leave it out, its page

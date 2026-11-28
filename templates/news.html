@@ -13,7 +13,11 @@
   {%- for n in items %}
   <article class="news-item{% if n.importance >= 3 %} news-important{% endif %}">
     <h2 class="h3"><a href="{{ n.url|attr }}">{{ n.title }}</a></h2>
-    <time class="muted small" datetime="{{ n.published_iso }}">{{ n.published }}</time>
+    <p class="news-meta">
+      {%- if not country and n.country %}<span class="news-tag">{{ t("countries." ~ n.country) }}</span>{% endif %}
+      {%- if n.ai_generated %}<span class="news-tag news-ai" title="{{ t('pages.news.ai_note')|attr }}">{{ t("pages.news.ai_badge") }}</span>{% endif %}
+      <time class="muted small" datetime="{{ n.published_iso }}">{{ n.published }}</time>
+    </p>
     {%- for p in n.html[:1] %}
     <p>{{ p|safe }}</p>
     {%- endfor %}

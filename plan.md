@@ -362,6 +362,15 @@ nio språk. Punkt 49 (notisraden) blir den första delen av det här.
 - Felaktiga anrop till det publika API:et ger 400 i stället för 500.
 - Återstår: vind-, sol- och lastprognoser (hämtas inte från ENTSO-e i dag).
 
+### Status 28 nov 2026 (2.11.0)
+
+- Nyheter med `ai_generated: true` märks synligt som AI-genererade: en etikett i listor och på
+  startsidan, och en etikett plus en notis i artikeln.
+- Startsidans nyhetsruta fylls på med de senaste lokala nyheterna (land/zon, med landets namn som
+  etikett) när det finns färre globala nyheter än rutan rymmer.
+- Ny favicon (SVG, 32×32, `favicon.ico`, apple-touch-icon) och nya appikoner; ny og:image 1200×630
+  (`/img/og-image.png`) med `summary_large_image`.
+
 ## Ny startsida
 
 - ✅ Startsidan är en karta över elområdena med pris just nu (färgskala billigt–dyrt) och pilar för fysiskt nettoflöde

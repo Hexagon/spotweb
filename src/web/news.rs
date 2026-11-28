@@ -41,6 +41,7 @@ fn card(st: &WebState, lang: &str, item: &NewsRow) -> Option<Value> {
         "area": item.area,
         "country": item.country,
         "importance": item.importance,
+        "ai_generated": news::ai_generated(item),
         "title": r.title,
         "summary": r.summary,
         "html": r.html,
@@ -97,6 +98,32 @@ pub(super) async fn latest(
     let items = data::news(&st.app, filter(scope, limit, None))
         .await
         .map_err(internal)?;
+    let mut list = cards(st, lang, &items);
+    if let Scope::Europe = scope {
+        if list.len() < limit {
+            // Fill up with the latest country and zone news, so the start page is not empty
+            // when there is little global news. Items in other languages are skipped by
+            // `cards`, so ask for more than needed.
+            let all = NewsFilter {
+                limit: limit * 5,
+                ..Default::default()
+            };
+            let local = data::news(&st.app, all).await.map_err(internal)?;
+            let mut rows: Vec<&NewsRow> = items.iter().collect();
+            let mut extra = 0;
+            for i in local.iter().filter(|i| !i.country.is_empty()) {
+                if list.len() + extra >= limit {
+                    break;
+                }
+                if news::render(i, lang).is_some() {
+                    rows.push(i);
+                    extra += 1;
+                }
+            }
+            rows.sort_by(|a, b| b.published.cmp(&a.published).then(a.id.cmp(&b.id)));
+            list = rows.iter().filter_map(|i| card(st, lang, i)).collect();
+        }
+    }
     let more = match scope {
         Scope::Europe => "/news".to_string(),
         Scope::Country(c) => format!("/news/{c}"),
@@ -107,7 +134,11 @@ pub(super) async fn latest(
     };
     ctx.insert(
         "news".into(),
-        json!({ "items": cards(st, lang, &items), "more": more }),
+        json!({
+            "items": list,
+            "more": more,
+            "show_country": matches!(scope, Scope::Europe),
+        }),
     );
     ctx.insert("feed".into(), json!(feed_url(scope, lang)));
     Ok(())
@@ -315,7 +346,7 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
         "dateModified": c["updated_iso"],
         "inLanguage": lang_tag(&lang),
         "mainEntityOfPage": { "@id": format!("{url}#webpage") },
-        "image": format!("{site}/icon-512x512.png"),
+        "image": format!("{site}/img/og-image.png"),
         "author": org,
         "publisher": org,
         "about": about,

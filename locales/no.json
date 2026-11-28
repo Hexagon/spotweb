@@ -482,6 +482,8 @@
       "by_country": "Nyheter per land",
       "global": "Europa",
       "zone_link": "Strømprisen i {area} i dag og i morgen",
+      "ai_badge": "AI-generert",
+      "ai_note": "Artikkelen er skrevet av et AI-system basert på pris- og markedsdata. Den kan inneholde feil.",
       "date": "{d}. {month} {y}"
     }
   }
