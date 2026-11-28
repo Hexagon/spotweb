@@ -28,13 +28,18 @@
   {%- if canonical %}
   <meta property="og:url" content="{{ canonical|attr }}">
   {%- endif %}
-  <meta property="og:image" content="{{ (site_url ~ '/icon-512x512.png')|attr }}">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="{{ (site_url ~ '/img/og-image.png')|attr }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ t('page.title')|attr }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="{{ (site_url ~ '/img/og-image.png')|attr }}">
   {%- if feed %}
   <link rel="alternate" type="application/atom+xml" title="{{ t('pages.news.title') }}" href="{{ feed|attr }}">
   {%- endif %}
-  <link rel="icon" type="image/png" href="/icon-192x192.png">
-  <link rel="apple-touch-icon" href="/icon-192x192.png">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="{{ asset('assets/spotweb.css') }}">
   {%- if webpulse_id %}

@@ -482,6 +482,8 @@
       "by_country": "Noticias por país",
       "global": "Europa",
       "zone_link": "Precio de la luz {area} hoy y mañana",
+      "ai_badge": "Generado por IA",
+      "ai_note": "Este artículo fue redactado por un sistema de IA a partir de datos de precios y del mercado. Puede contener errores.",
       "date": "{d} de {month} de {y}"
     }
   }

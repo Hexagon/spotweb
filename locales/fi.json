@@ -482,6 +482,8 @@
       "by_country": "Uutiset maittain",
       "global": "Eurooppa",
       "zone_link": "Sähkön hinta {area} tänään ja huomenna",
+      "ai_badge": "Tekoälyn tuottama",
+      "ai_note": "Tämän artikkelin on kirjoittanut tekoälyjärjestelmä hinta- ja markkinatietojen pohjalta. Se voi sisältää virheitä.",
       "date": "{d}.{m}.{y}"
     }
   }

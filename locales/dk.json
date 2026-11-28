@@ -482,6 +482,8 @@
       "by_country": "Nyheder pr. land",
       "global": "Europa",
       "zone_link": "Elprisen i {area} i dag og i morgen",
+      "ai_badge": "AI-genereret",
+      "ai_note": "Artiklen er skrevet af et AI-system ud fra pris- og markedsdata. Den kan indeholde fejl.",
       "date": "{d}. {month} {y}"
     }
   }

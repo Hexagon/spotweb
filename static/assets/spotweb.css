@@ -527,4 +527,9 @@ body.currency-eur .hide-eur { display: none; }
 .news-item h2 { margin: 0 0 2px; font-size: 1.05rem; }
 .news-item p { margin: 6px 0 0; }
 .breadcrumbs { margin: 4px 0 10px; }
+.news-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+p.news-meta { margin: 2px 0 0; }
+.news-tag { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: .72rem; line-height: 1.5; color: var(--muted); white-space: nowrap; }
+.news-ai { border-color: var(--warning); color: var(--warning); font-weight: 600; }
+.news-ai-note { margin: 4px 0 12px; padding: 6px 10px; border-left: 3px solid var(--warning); background: var(--card-2); color: var(--muted); }
 .news-pager { display: flex; justify-content: space-between; gap: 16px; margin-top: 16px; flex-wrap: wrap; }

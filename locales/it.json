@@ -482,6 +482,8 @@
       "by_country": "Notizie per paese",
       "global": "Europa",
       "zone_link": "Prezzi dell'elettricità {area} oggi e domani",
+      "ai_badge": "Generato dall'IA",
+      "ai_note": "Questo articolo è stato scritto da un sistema di IA sulla base di dati di prezzo e di mercato. Può contenere errori.",
       "date": "{d} {month} {y}"
     }
   }

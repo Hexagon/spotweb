@@ -482,6 +482,8 @@
       "by_country": "News nach Land",
       "global": "Europa",
       "zone_link": "Strompreise {area} heute und morgen",
+      "ai_badge": "KI-generiert",
+      "ai_note": "Dieser Artikel wurde von einem KI-System auf Grundlage von Preis- und Marktdaten verfasst. Er kann Fehler enthalten.",
       "date": "{d}. {month} {y}"
     }
   }

@@ -200,7 +200,11 @@
     {%- for n in news.items %}
     <li class="news-entry{% if n.importance >= 3 %} news-important{% endif %}">
       <a href="{{ n.url|attr }}">{{ n.title }}</a>
-      <time class="muted small" datetime="{{ n.published_iso }}">{{ n.published }}</time>
+      <span class="news-meta">
+        {%- if news.show_country and n.country %}<span class="news-tag">{{ t("countries." ~ n.country) }}</span>{% endif %}
+        {%- if n.ai_generated %}<span class="news-tag news-ai" title="{{ t('pages.news.ai_note')|attr }}">{{ t("pages.news.ai_badge") }}</span>{% endif %}
+        <time class="muted small" datetime="{{ n.published_iso }}">{{ n.published }}</time>
+      </span>
     </li>
     {%- endfor %}
   </ul>

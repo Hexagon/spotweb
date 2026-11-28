@@ -482,6 +482,8 @@
       "by_country": "News by country",
       "global": "Europe",
       "zone_link": "Prices for {area} today and tomorrow",
+      "ai_badge": "AI-generated",
+      "ai_note": "This article was written by an AI system from price and market data. It may contain errors.",
       "date": "{d} {month} {y}"
     }
   }

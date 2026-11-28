@@ -482,6 +482,8 @@
       "by_country": "Nieuws per land",
       "global": "Europa",
       "zone_link": "Stroomprijzen {area} vandaag en morgen",
+      "ai_badge": "AI-gegenereerd",
+      "ai_note": "Dit artikel is geschreven door een AI-systeem op basis van prijs- en marktgegevens. Het kan fouten bevatten.",
       "date": "{d} {month} {y}"
     }
   }

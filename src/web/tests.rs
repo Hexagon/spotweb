@@ -669,7 +669,7 @@ async fn permalinks_and_share_buttons() {
     let (_, body, h) = get(&app, "/sv/SE1").await;
     assert!(body.contains(r#"<link rel="canonical" href="https://example.test/sv/SE1">"#));
     assert!(h.get("set-cookie").is_none());
-    assert!(body.contains(r#"content="https://example.test/icon-512x512.png""#));
+    assert!(body.contains(r#"content="https://example.test/img/og-image.png""#));
     let body = body.replace("&#x2f;", "/");
     assert!(body.contains(r#"data-share data-share-url="/sv/SE1""#));
 
@@ -1470,6 +1470,14 @@ async fn pushed_news_shown() {
         body.contains("Windy week in Europe"),
         "start page shows global news"
     );
+    assert!(
+        body.contains("Cold week in SE1"),
+        "start page fills up with local news"
+    );
+    assert!(
+        !body.contains("AI-generated"),
+        "no AI badge without the flag"
+    );
 
     let (_, body, _) = get(&app, "/sitemap.xml").await;
     assert!(body.contains("https://example.test/news/sv?lang=fi"));
@@ -1549,6 +1557,20 @@ async fn news_push_is_local_only() {
         "pushed text is escaped"
     );
     assert!(!body.contains(r#"hreflang="de""#));
+    assert!(body.contains("AI-genererad"), "AI items are tagged visibly");
+    assert!(body.contains("news-ai-note"));
+    // No global news: the start page shows the local item, tagged as AI-generated
+    let (_, body, _) = get(&app, "/?lang=sv").await;
+    assert!(
+        body.contains("Elpriset i vinter"),
+        "start page shows local news"
+    );
+    assert!(body.contains("AI-genererad"));
+    let (_, body, _) = get(&app, "/?lang=en").await;
+    assert!(
+        !body.contains("Elpriset i vinter"),
+        "not in other languages"
+    );
     let (s, _, h) = get(&app, &format!("/news/{id}?lang=de")).await;
     assert_eq!(s, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(h["location"], format!("/news/{id}?lang=sv"));
