@@ -476,6 +476,7 @@
       "feed": "Subscribe to the news feed (Atom)",
       "feed_short": "Feed",
       "empty": "No news yet.",
+      "other_languages": "Also show news in other languages",
       "older": "Older news",
       "published": "Published",
       "breadcrumbs": "Breadcrumbs",

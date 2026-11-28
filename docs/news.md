@@ -60,12 +60,22 @@ Adds an item, or replaces the one with the same `day` and `slug`. The first publ
 | `facts` | no | any JSON, kept with the item and returned by `/api/v2/news` |
 | `ai_generated` | no | `true` when the text was written by an AI system, default `false`; shown as an "AI-generated" label on the site and returned by `/api/v2/news` |
 
-Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed. When there are fewer global items than the start page box holds, it is filled up with the latest country and zone items in the visitor's language.
+Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed. When there are fewer global items than the start page box holds, it is filled up with the latest country and zone items in the visitor's language or English.
 With them it appears for that country or zone only.
 
-**An item is only shown in the languages it has texts for.** Lists and feeds in other languages leave it out, its page
-redirects to the English version (or its first language), and `hreflang` lists only its languages. Country news can
-therefore be published in that country's languages only.
+**An item exists in the languages it has texts for**, and `hreflang` lists only those. Where it is shown in other
+languages:
+
+- The news boxes on the start, country and zone pages show it in English when it is not written in the visitor's
+  language (with a language tag); items in neither are left out. The box then links to the list with `all_langs=1`.
+- `/news` and `/news/{country}` list only items in the visitor's language. A switch ("Also show news in other
+  languages", `?all_langs=1`, not indexed) lists the others too, in English or else their first language.
+- The item page opened without `?lang=` shows the text in English (or its first language) and the rest of the page in
+  the visitor's language, with the canonical url pointing at that language. With `?lang=` of a language it lacks, it
+  redirects to the English version (or its first language).
+- Feeds and `/api/v2/news` leave it out.
+
+Country news can therefore be published in that country's languages only.
 
 Answer: `{"status": "ok", "id": "2026-11-29-cold-week-ahead", "url": "/news/2026-11-29-cold-week-ahead"}`, or
 `400` with `details`.

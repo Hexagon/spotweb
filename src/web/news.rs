@@ -32,9 +32,11 @@ fn published_text(st: &WebState, lang: &str, ms: i64) -> String {
     )
 }
 
-/// An item as the templates use it
-fn card(st: &WebState, lang: &str, item: &NewsRow) -> Option<Value> {
-    let r = news::render(item, lang)?;
+/// An item as the templates use it, with the text in `lang` or, as `fallback` allows, in
+/// another language it was written in (`text_lang`, `foreign` when it is not `lang`)
+fn card(st: &WebState, lang: &str, item: &NewsRow, fallback: news::Fallback) -> Option<Value> {
+    let tl = news::text_lang(item, lang, fallback)?;
+    let r = news::render(item, tl)?;
     Some(json!({
         "id": item.id,
         "url": news::path(item),
@@ -45,14 +47,20 @@ fn card(st: &WebState, lang: &str, item: &NewsRow) -> Option<Value> {
         "title": r.title,
         "summary": r.summary,
         "html": r.html,
+        "text_lang": tl,
+        "text_lang_tag": lang_tag(tl),
+        "foreign": tl != lang,
         "published": published_text(st, lang, item.published),
         "published_iso": crate::timeutil::iso_secs(ts(item.published)),
         "updated_iso": crate::timeutil::iso_secs(ts(item.updated)),
     }))
 }
 
-fn cards(st: &WebState, lang: &str, items: &[NewsRow]) -> Vec<Value> {
-    items.iter().filter_map(|i| card(st, lang, i)).collect()
+fn cards(st: &WebState, lang: &str, items: &[NewsRow], fallback: news::Fallback) -> Vec<Value> {
+    items
+        .iter()
+        .filter_map(|i| card(st, lang, i, fallback))
+        .collect()
 }
 
 /// Which list a page or feed shows
@@ -98,12 +106,14 @@ pub(super) async fn latest(
     let items = data::news(&st.app, filter(scope, limit, None))
         .await
         .map_err(internal)?;
-    let mut list = cards(st, lang, &items);
+    // Items not written in the visitor's language are shown in English when they have it
+    let fb = news::Fallback::English;
+    let mut list = cards(st, lang, &items, fb);
     if let Scope::Europe = scope {
         if list.len() < limit {
             // Fill up with the latest country and zone news, so the start page is not empty
-            // when there is little global news. Items in other languages are skipped by
-            // `cards`, so ask for more than needed.
+            // when there is little global news. Items in neither the visitor's language nor
+            // English are skipped, so ask for more than needed.
             let all = NewsFilter {
                 limit: limit * 5,
                 ..Default::default()
@@ -115,16 +125,16 @@ pub(super) async fn latest(
                 if list.len() + extra >= limit {
                     break;
                 }
-                if news::render(i, lang).is_some() {
+                if news::text_lang(i, lang, fb).is_some() {
                     rows.push(i);
                     extra += 1;
                 }
             }
             rows.sort_by(|a, b| b.published.cmp(&a.published).then(a.id.cmp(&b.id)));
-            list = rows.iter().filter_map(|i| card(st, lang, i)).collect();
+            list = rows.iter().filter_map(|i| card(st, lang, i, fb)).collect();
         }
     }
-    let more = match scope {
+    let mut more = match scope {
         Scope::Europe => "/news".to_string(),
         Scope::Country(c) => format!("/news/{c}"),
         Scope::Area(a) => format!(
@@ -132,6 +142,10 @@ pub(super) async fn latest(
             find_area(a).map(|(c, _)| c.id).unwrap_or_default()
         ),
     };
+    if list.iter().any(|c| c["foreign"] == json!(true)) {
+        // The box shows items in other languages, so the list it links to does too
+        more.push_str(ALL_LANGS_Q);
+    }
     ctx.insert(
         "news".into(),
         json!({
@@ -150,9 +164,20 @@ fn feed_url(scope: Scope, lang: &str) -> String {
     format!("{p}{sep}lang={lang}")
 }
 
+/// Query that makes a news list show items in every language
+const ALL_LANGS_Q: &str = "?all_langs=1";
+
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
     before: Option<i64>,
+    /// `1`: also items not written in the visitor's language, in English or another language
+    all_langs: Option<String>,
+}
+
+impl ListQuery {
+    fn all_langs(&self) -> bool {
+        matches!(self.all_langs.as_deref(), Some("1" | "true" | "on"))
+    }
 }
 
 /// `/news`: global news (all of Europe)
@@ -162,7 +187,7 @@ pub async fn index(
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> PageResult {
-    list(&st, &uri, &headers, Scope::Europe, q.before).await
+    list(&st, &uri, &headers, Scope::Europe, &q).await
 }
 
 /// `/news/{key}`: the items of a country, or one item
@@ -175,7 +200,7 @@ pub async fn key(
 ) -> PageResult {
     let key = key.to_ascii_lowercase();
     if let Some(c) = find_country(&key) {
-        return list(&st, &uri, &headers, Scope::Country(c.id), q.before).await;
+        return list(&st, &uri, &headers, Scope::Country(c.id), &q).await;
     }
     article(&st, &key, &uri, &headers).await
 }
@@ -185,8 +210,10 @@ async fn list(
     uri: &Uri,
     headers: &HeaderMap,
     scope: Scope<'_>,
-    before: Option<i64>,
+    q: &ListQuery,
 ) -> PageResult {
+    let before = q.before;
+    let all_langs = q.all_langs();
     let lang = detect_lang(uri, headers);
     let i18n = &st.app.i18n;
     let (h1, description) = match scope {
@@ -209,8 +236,9 @@ async fn list(
     let head = Head {
         title: format!("{h1} - {}", i18n.t(&lang, "page.title")),
         description,
-        // Older pages are reached through links; only the first page is indexed
-        kind: if before.is_some() {
+        // Older pages are reached through links; only the first page is indexed, and the
+        // list in every language is the same news as on the item pages
+        kind: if before.is_some() || all_langs {
             Kind::NoIndex
         } else {
             Kind::Localized
@@ -224,7 +252,12 @@ async fn list(
     let items = data::news(&st.app, filter(scope, PAGE_SIZE, before))
         .await
         .map_err(internal)?;
-    let list = cards(st, &lang, &items);
+    let fallback = if all_langs {
+        news::Fallback::Any
+    } else {
+        news::Fallback::None
+    };
+    let list = cards(st, &lang, &items, fallback);
     let older = (items.len() == PAGE_SIZE)
         .then(|| items.last().map(|i| i.published))
         .flatten();
@@ -255,6 +288,23 @@ async fn list(
     ctx.insert("h1".into(), json!(h1));
     ctx.insert("items".into(), json!(list));
     ctx.insert("older".into(), json!(older));
+    ctx.insert("all_langs".into(), json!(all_langs));
+    ctx.insert(
+        "langs_q".into(),
+        json!(if all_langs { ALL_LANGS_Q } else { "" }),
+    );
+    let here = match scope {
+        Scope::Country(c) => format!("/news/{c}"),
+        _ => "/news".into(),
+    };
+    ctx.insert(
+        "toggle_langs_url".into(),
+        json!(if all_langs {
+            here
+        } else {
+            format!("{here}{ALL_LANGS_Q}")
+        }),
+    );
     ctx.insert("feed".into(), json!(feed_url(scope, &lang)));
     if let Scope::Country(c) = scope {
         ctx.insert("country".into(), json!(find_country(c)));
@@ -273,16 +323,22 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
     };
     let lang = detect_lang(uri, headers);
     let langs = news::languages(item);
-    if !langs.contains(&lang.as_str()) {
-        // Not written in this language: the English version, or else the first one
-        let Some(to) = langs.iter().find(|l| **l == "en").or(langs.first()) else {
-            return Ok(not_found_page(st, uri, headers).await);
-        };
+    if langs.is_empty() {
+        return Ok(not_found_page(st, uri, headers).await);
+    }
+    if query_lang(uri).is_some_and(|l| !langs.contains(&l)) {
+        // Asked for a language it is not written in: the English version, or else the first one
+        let to = news::text_lang(item, "en", news::Fallback::Any).unwrap_or(langs[0]);
         return Ok(Redirect::temporary(&format!("{}?lang={to}", news::path(item))).into_response());
     }
-    let Some(c) = card(st, &lang, item) else {
+    // Without `?lang=` an item not written in the visitor's language is shown in English (or
+    // its first language) with the rest of the page in the visitor's language, so following a
+    // link to it does not change the language of the site
+    let fb = news::Fallback::Any;
+    let Some(c) = card(st, &lang, item, fb) else {
         return Ok(not_found_page(st, uri, headers).await);
     };
+    let text_lang = c["text_lang"].as_str().unwrap_or("en").to_string();
     let i18n = &st.app.i18n;
     let title = c["title"].as_str().unwrap_or_default().to_string();
     let summary = c["summary"].as_str().unwrap_or_default();
@@ -312,7 +368,7 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
         let default = langs.iter().find(|l| **l == "en").unwrap_or(&langs[0]);
         alt.push(json!({ "hreflang": "x-default", "href": href(default) }));
         ctx.insert("alternates".into(), json!(alt));
-        ctx.insert("canonical".into(), json!(href(&lang)));
+        ctx.insert("canonical".into(), json!(href(&text_lang)));
     }
     let url = ctx
         .get("canonical")
@@ -344,7 +400,7 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
         "articleBody": summary,
         "datePublished": c["published_iso"],
         "dateModified": c["updated_iso"],
-        "inLanguage": lang_tag(&lang),
+        "inLanguage": lang_tag(&text_lang),
         "mainEntityOfPage": { "@id": format!("{url}#webpage") },
         "image": format!("{site}/img/og-image.png"),
         "author": org,
@@ -362,7 +418,7 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
     ctx.insert("item".into(), c);
     let link = |i: &Option<NewsRow>| {
         i.as_ref()
-            .and_then(|i| card(st, &lang, i))
+            .and_then(|i| card(st, &lang, i, fb))
             .map(|c| json!({ "url": c["url"], "title": c["title"] }))
     };
     ctx.insert("prev".into(), json!(link(prev)));

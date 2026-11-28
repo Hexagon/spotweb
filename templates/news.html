@@ -4,22 +4,27 @@
   <h1 class="h2">{{ h1 }}</h1>
   <p class="muted small"><a href="{{ feed|attr }}" type="application/atom+xml">{{ t("pages.news.feed") }}</a></p>
   <nav class="news-filter small" aria-label="{{ t('pages.news.by_country') }}">
-    <a href="/news"{% if not country %} class="active"{% endif %}>{{ t("pages.news.global") }}</a>
+    <a href="/news{{ langs_q }}"{% if not country %} class="active"{% endif %}>{{ t("pages.news.global") }}</a>
     {%- for c in news_countries %}
-    <a href="/news/{{ c }}"{% if country and country.id == c %} class="active"{% endif %}>{{ t("countries." ~ c) }}</a>
+    <a href="/news/{{ c }}{{ langs_q }}"{% if country and country.id == c %} class="active"{% endif %}>{{ t("countries." ~ c) }}</a>
     {%- endfor %}
   </nav>
+  <a class="switch news-langs small{% if all_langs %} on{% endif %}" role="switch" aria-checked="{{ 'true' if all_langs else 'false' }}" href="{{ toggle_langs_url|attr }}" rel="nofollow">
+    <span class="slider" aria-hidden="true"></span>
+    <span>{{ t("pages.news.other_languages") }}</span>
+  </a>
   {%- if items %}
   {%- for n in items %}
   <article class="news-item{% if n.importance >= 3 %} news-important{% endif %}">
-    <h2 class="h3"><a href="{{ n.url|attr }}">{{ n.title }}</a></h2>
+    <h2 class="h3"{% if n.foreign %} lang="{{ n.text_lang_tag }}"{% endif %}><a href="{{ n.url|attr }}">{{ n.title }}</a></h2>
     <p class="news-meta">
       {%- if not country and n.country %}<span class="news-tag">{{ t("countries." ~ n.country) }}</span>{% endif %}
+      {%- if n.foreign %}<span class="news-tag news-lang">{{ n.text_lang|upper }}</span>{% endif %}
       {%- if n.ai_generated %}<span class="news-tag news-ai" title="{{ t('pages.news.ai_note')|attr }}">{{ t("pages.news.ai_badge") }}</span>{% endif %}
       <time class="muted small" datetime="{{ n.published_iso }}">{{ n.published }}</time>
     </p>
     {%- for p in n.html[:1] %}
-    <p>{{ p|safe }}</p>
+    <p{% if n.foreign %} lang="{{ n.text_lang_tag }}"{% endif %}>{{ p|safe }}</p>
     {%- endfor %}
   </article>
   {%- endfor %}
@@ -27,7 +32,7 @@
   <p class="muted">{{ t("pages.news.empty") }}</p>
   {%- endif %}
   {%- if older %}
-  <p><a href="?before={{ older }}" rel="next">{{ t("pages.news.older") }} &rsaquo;</a></p>
+  <p><a href="?before={{ older }}{% if all_langs %}&amp;all_langs=1{% endif %}" rel="next">{{ t("pages.news.older") }} &rsaquo;</a></p>
   {%- endif %}
 </section>
 {% endblock %}

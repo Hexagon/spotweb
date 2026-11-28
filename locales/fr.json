@@ -476,6 +476,7 @@
       "feed": "S'abonner au flux d'actualités (Atom)",
       "feed_short": "Flux",
       "empty": "Pas encore d'actualités.",
+      "other_languages": "Afficher aussi les actualités dans d'autres langues",
       "older": "Actualités plus anciennes",
       "published": "Publié",
       "breadcrumbs": "Fil d'Ariane",

@@ -526,6 +526,10 @@ body.currency-eur .hide-eur { display: none; }
 .news-feed { margin-left: auto; }
 .news-filter { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0 16px; }
 .news-filter a.active { font-weight: 600; text-decoration: underline; }
+.news-langs { display: inline-flex !important; margin: 0 0 16px; text-decoration: none; }
+.switch.on .slider { background: var(--primary); }
+.switch.on .slider::after { transform: translateX(18px); }
+.switch:focus-visible .slider { outline: 2px solid var(--primary); }
 .news-item { padding: 12px 0; border-top: 1px solid var(--border); }
 .news-item h2 { margin: 0 0 2px; font-size: 1.05rem; }
 .news-item p { margin: 6px 0 0; }
