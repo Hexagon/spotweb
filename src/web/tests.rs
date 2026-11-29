@@ -1649,9 +1649,25 @@ async fn news_push_is_local_only() {
         !body.contains("Elpriset i vinter"),
         "not in other languages"
     );
-    let (s, _, h) = get(&app, &format!("/news/{id}?lang=de")).await;
-    assert_eq!(s, StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(h["location"], format!("/news/{id}?lang=sv"));
+    // Asked in another language: the text in Swedish, the page in German, no redirect
+    let (s, body, h) = get(&app, &format!("/news/{id}?lang=de")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Elpriset i vinter"));
+    assert!(body.contains(r#"<html lang="de""#));
+    assert!(body.contains(&format!("/news/{id}?lang=sv")), "canonical");
+    assert!(h.get("set-cookie").is_none(), "site language kept");
+    // Opened in the item's language (search engine, feed): not remembered for the site
+    let (_, body, h) = get_with_lang_cookie(&app, &format!("/news/{id}?lang=sv"), "de").await;
+    assert!(h.get("set-cookie").is_none(), "site language kept");
+    assert!(
+        body.contains("?lang=en&amp;pick=1"),
+        "language switch picks"
+    );
+    // Picked with the language switch: remembered
+    let (s, body, h) = get(&app, &format!("/news/{id}?lang=en&pick=1")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Elpriset i vinter"));
+    assert!(h["set-cookie"].to_str().unwrap().starts_with("lang=en;"));
     let (_, body, _) = get(&app, "/news/sv?lang=sv").await;
     assert!(body.contains("Elpriset i vinter"));
     let (_, body, _) = get(&app, "/news/sv?lang=en").await;

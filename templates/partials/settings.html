@@ -33,7 +33,12 @@
   <p class="muted small formula">((spot &times; {{ t("customize.multiplier")|lower }}) + {{ t("customize.fees")|lower }}) &times; {{ t("customize.factor")|lower }}</p>
   <div class="lang-switch">
     {%- for l in languages %}
+    {#- On news items `?lang=` alone only picks the language of the page, `pick=1` keeps it for the site #}
+    {%- if page == "news-item" %}
+    <a href="?lang={{ l }}&amp;pick=1" rel="nofollow"{% if l == lang %} class="active"{% endif %}>{{ l }}</a>
+    {%- else %}
     <a href="?lang={{ l }}"{% if l == lang %} class="active"{% endif %}>{{ l }}</a>
+    {%- endif %}
     {%- endfor %}
   </div>
 </aside>

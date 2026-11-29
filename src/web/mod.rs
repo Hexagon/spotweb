@@ -187,6 +187,22 @@ pub fn format_twh(gwh: f64, lang: &str, signed: bool) -> String {
 /// Name of the cookie that remembers a language picked with `?lang=`
 pub const LANG_COOKIE: &str = "lang";
 
+/// Response marker: do not remember the request's `?lang=` in the cookie. News item pages
+/// set it, because their `?lang=` picks the language of the text (links from search engines
+/// and feeds), which must not become the language of the whole site.
+#[derive(Clone, Copy)]
+pub struct KeepSiteLang;
+
+/// Query flag the language switch adds on pages marked [`KeepSiteLang`], so a language
+/// picked there is still remembered
+pub const PICK_LANG_Q: &str = "pick=1";
+
+/// Whether the request's query has `pick=1` (a language picked with the language switch)
+pub fn picked_lang(uri: &Uri) -> bool {
+    uri.query()
+        .is_some_and(|q| q.split('&').any(|p| p == PICK_LANG_Q))
+}
+
 /// Valid `?lang=` value of a request, if any
 pub fn query_lang(uri: &Uri) -> Option<&'static str> {
     uri.query()?
@@ -275,12 +291,14 @@ pub fn detect_lang(uri: &Uri, headers: &HeaderMap) -> String {
 /// Remember a language picked with `?lang=` on a page, so links without the parameter
 /// keep it. Crawlers do not keep cookies and see the language of the url.
 async fn remember_lang(req: Request, next: axum::middleware::Next) -> Response {
+    let picked = picked_lang(req.uri());
     let lang = if req.uri().path().starts_with("/api/") {
         None
     } else {
         query_lang(req.uri())
     };
     let mut res = next.run(req).await;
+    let lang = lang.filter(|_| picked || res.extensions().get::<KeepSiteLang>().is_none());
     let is_html = res
         .headers()
         .get(header::CONTENT_TYPE)

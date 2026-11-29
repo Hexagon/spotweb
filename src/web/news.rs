@@ -5,7 +5,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -13,7 +13,7 @@ use super::pages::{
     base, finish, internal, ld_graph, not_found_page, public_base, render, set_modified, Head,
     Kind, PageResult,
 };
-use super::{data, detect_lang, query_lang, WebState};
+use super::{data, detect_lang, query_lang, KeepSiteLang, WebState};
 use crate::countries::{country as find_country, find_area, lang_tag, COUNTRIES, LANGUAGES};
 use crate::db::queries::{NewsFilter, NewsRow};
 use crate::news;
@@ -326,14 +326,11 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
     if langs.is_empty() {
         return Ok(not_found_page(st, uri, headers).await);
     }
-    if query_lang(uri).is_some_and(|l| !langs.contains(&l)) {
-        // Asked for a language it is not written in: the English version, or else the first one
-        let to = news::text_lang(item, "en", news::Fallback::Any).unwrap_or(langs[0]);
-        return Ok(Redirect::temporary(&format!("{}?lang={to}", news::path(item))).into_response());
-    }
-    // Without `?lang=` an item not written in the visitor's language is shown in English (or
-    // its first language) with the rest of the page in the visitor's language, so following a
-    // link to it does not change the language of the site
+    // `?lang=` picks the language of the page and, when the item is written in it, of the text.
+    // Asked for a language it is not written in, the text is in English (or its first
+    // language) and the rest of the page in the asked language. Without `?lang=` the page is
+    // in the visitor's language. Either way the site language is not changed (see
+    // `KeepSiteLang`), so a link to an item in another language does not stick the visitor in it.
     let fb = news::Fallback::Any;
     let Some(c) = card(st, &lang, item, fb) else {
         return Ok(not_found_page(st, uri, headers).await);
@@ -439,7 +436,9 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
             &lang
         )),
     );
-    render(st, "news_item.html", finish(ctx, boot))
+    let mut res = render(st, "news_item.html", finish(ctx, boot))?;
+    res.extensions_mut().insert(KeepSiteLang);
+    Ok(res)
 }
 
 fn xml_escape(s: &str) -> String {
