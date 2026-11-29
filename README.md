@@ -185,7 +185,7 @@ the facts in `data`. Atom feeds at
 news through the local news service.
 
 `GET /api/v2/status` – latest data, last job runs, `healthy`/`problems` and HTTP statistics (`http`). `GET /healthz` – liveness probe.
-`GET /healthz/data` – `200` when prices are complete for today (and tomorrow after 14:00 CET) and load and generation are
+`GET /healthz/data` – `200` when prices are complete for today (and tomorrow after 15:00 CET) and load and generation are
 current, else `503`.
 
 Data source: [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/). Re-use is subject to its

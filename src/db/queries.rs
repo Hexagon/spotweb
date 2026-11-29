@@ -1324,13 +1324,39 @@ pub fn max_reservoir_period(c: &Connection, area: &str) -> rusqlite::Result<Opti
 }
 
 /// `(period, MWh)` per week. Returns the number of rows inserted or changed.
+#[cfg(test)]
 pub fn upsert_reservoir(
     c: &mut Connection,
     area: &str,
     rows: &[(i64, f64)],
 ) -> rusqlite::Result<usize> {
+    replace_reservoir(c, area, None, rows)
+}
+
+/// Stores `(period, MWh)` per week. With `replace_from`, the weeks from then on that are not in
+/// `rows` are removed, so that a fresh answer for the recent weeks replaces what was stored for
+/// them. Returns the number of rows inserted, changed or removed.
+pub fn replace_reservoir(
+    c: &mut Connection,
+    area: &str,
+    replace_from: Option<i64>,
+    rows: &[(i64, f64)],
+) -> rusqlite::Result<usize> {
     let tx = c.transaction()?;
     let mut changed = 0;
+    if let Some(from) = replace_from {
+        let keep: std::collections::HashSet<i64> = rows.iter().map(|r| r.0).collect();
+        let stored: Vec<i64> = {
+            let mut st =
+                tx.prepare_cached("SELECT period FROM reservoir WHERE area = ?1 AND period >= ?2")?;
+            let rows = st.query_map(params![area, from], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut del = tx.prepare_cached("DELETE FROM reservoir WHERE area = ?1 AND period = ?2")?;
+        for period in stored.into_iter().filter(|p| !keep.contains(p)) {
+            changed += del.execute(params![area, period])?;
+        }
+    }
     {
         let mut st = tx.prepare_cached(
             "INSERT INTO reservoir (area, period, value) VALUES (?1, ?2, ?3)
@@ -1530,6 +1556,23 @@ mod tests {
     fn count(c: &Connection, table: &str) -> i64 {
         c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn reservoir_recent_weeks_are_replaced() {
+        let db = Db::open_memory();
+        let mut c = db.conn().unwrap();
+        let w = 7 * DAY;
+        let stored = |c: &Connection| reservoir_rows(c, &["SE1"]).unwrap();
+        upsert_reservoir(&mut c, "SE1", &[(0, 1.0), (w, 2.0), (2 * w, 2.0)]).unwrap();
+        // Week 2 was invented; the new answer from week 1 on has only week 1 (changed)
+        let n = replace_reservoir(&mut c, "SE1", Some(w), &[(w, 3.0)]).unwrap();
+        assert_eq!(n, 2);
+        let v: Vec<(i64, f64)> = stored(&c).into_iter().map(|r| (r.1, r.2)).collect();
+        assert_eq!(v, vec![(0, 1.0), (w, 3.0)]);
+        // Without `replace_from` nothing is removed
+        replace_reservoir(&mut c, "SE1", None, &[(2 * w, 4.0)]).unwrap();
+        assert_eq!(stored(&c).len(), 3);
     }
 
     #[test]

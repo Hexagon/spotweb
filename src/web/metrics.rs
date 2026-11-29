@@ -2,7 +2,8 @@
 //!
 //! Kept in memory, since start and for the last whole minute. A summary is logged once a minute
 //! (`SPOTWEB_HTTP_SUMMARY_SECS`, `0` turns it off) and every request can be logged as well
-//! (`SPOTWEB_ACCESS_LOG=1`). Both are shown in `/api/v2/status`.
+//! (`SPOTWEB_ACCESS_LOG=1`). Both are shown in `/api/v2/status`. API requests refused with 400
+//! are always logged with their query and user agent (never the IP), at most 30 a minute.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -273,6 +274,31 @@ fn route_label(req: &Request) -> String {
     }
 }
 
+/// Logged request lines and user agents are cut to this length
+const MAX_LOGGED_CHARS: usize = 300;
+/// At most this many refused API requests are logged per minute
+const MAX_BAD_REQUESTS_LOGGED: u32 = 30;
+
+static BAD_REQUESTS_LOGGED: std::sync::Mutex<(u64, u32)> = std::sync::Mutex::new((0, 0));
+
+fn now_minute() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 60)
+}
+
+/// Whether one more refused request may be logged in `minute`
+fn may_log_bad_request(minute: u64) -> bool {
+    let mut g = BAD_REQUESTS_LOGGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if g.0 != minute {
+        *g = (minute, 0);
+    }
+    g.1 += 1;
+    g.1 <= MAX_BAD_REQUESTS_LOGGED
+}
+
 pub async fn track(
     State(st): State<WebState>,
     req: Request,
@@ -285,10 +311,28 @@ pub async fn track(
         .http_stats
         .access_log
         .then(|| (req.method().clone(), req.uri().path().to_string()));
+    let api = req.uri().path().starts_with("/api/").then(|| {
+        let ua = req
+            .headers()
+            .get(axum::http::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("-");
+        (
+            req.uri().to_string(),
+            ua.chars().take(MAX_LOGGED_CHARS).collect::<String>(),
+        )
+    });
     let res = next.run(req).await;
     let elapsed = start.elapsed();
     let status = res.status().as_u16();
     st.app.http_stats.record(&route, status, elapsed);
+    if let Some((uri, ua)) = api {
+        if status == 400 && may_log_bad_request(now_minute()) {
+            // Which parameters clients send that are refused, to decide what to accept (no IP)
+            let uri: String = uri.chars().take(MAX_LOGGED_CHARS).collect();
+            tracing::info!(target: "spotweb::bad_request", %uri, user_agent = %ua, "api request refused (400)");
+        }
+    }
     if let Some((method, path)) = access {
         tracing::info!(
             target: "spotweb::access",
@@ -302,6 +346,17 @@ pub async fn track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bad_requests_logged_per_minute() {
+        // A minute no other test uses
+        let m = 7;
+        for _ in 0..MAX_BAD_REQUESTS_LOGGED {
+            assert!(may_log_bad_request(m));
+        }
+        assert!(!may_log_bad_request(m));
+        assert!(may_log_bad_request(m + 1));
+    }
 
     #[test]
     fn quantiles_from_buckets() {

@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 28 nov 2026 (2.11.0). Bygget, clippy och de 122 testerna är gröna. Den här versionen bygger på
+Uppdaterad 29 nov 2026 (2.11.1). Bygget, clippy och de 126 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -12,29 +12,20 @@ PR:erna och i git-historiken.
 
 ### P0 – Fel
 
-60. **Vattenmagasinen får en påhittad vecka.** I produktionen har alla områden ett värde för vecka 48, som inte är
-    slut ännu, och det är exakt samma som för vecka 47. Därför visar `change` alltid 0,0 och `week` en vecka för
-    mycket (SE2, NO2, FI, ES med flera; CH ligger en vecka efter och har samma sak för vecka 47). Trolig orsak: jobbet
-    `reservoirs` frågar fram till "nu". ENTSO-e svarar då med en `Period` som går till slutet av innevarande vecka.
-    `period_points` fyller ut curveType A03 till periodens slut, vilket behövs för priserna (punkter som utelämnas
-    upprepar föregående värde), och fyller därför i den opublicerade veckan med förra veckans värde. Åtgärd:
-    - Spara bara veckor som har slutat (`start + 7 dygn <= nu`), eller fyll inte ut efter sista punkten för A72.
-    - Ta bort de påhittade raderna som redan finns. De skrivs över först när den riktiga veckan publiceras, och
-      sedan uppstår en ny påhittad vecka efter den.
-    - Ett test med ett A72-svar där perioden är längre än punkterna, gärna ett riktigt svar (punkt 11).
+Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P1
 
 11. **Testa ENTSO-e-parsningen mot riktiga svar.** Spara XML-svar från produktionen under `tests/fixtures/`: A44 med
-    15-minutersupplösning, A75, A65, A11, A72 (se punkt 60), A09/A61 (punkt 52 behöver fortfarande kontrolleras mot
+    15-minutersupplösning, A75, A65, A11, A72 (ett riktigt svar bekräftar orsaken till punkt 60), A09/A61 (punkt 52 behöver fortfarande kontrolleras mot
     riktiga svar) och en zip med A77/A80. Det kräver en ENTSO-e-token, så det görs lättast på servern, t.ex. med ett
     litet `spotweb fetch-fixture`-kommando eller med curl. Dagens tester använder handskrivna XML-snuttar.
-61. **60 % av anropen till `/api/v2/spot` svarar 400.** Sedan omstarten 19:21 har 71 av 117 anrop fått 400. Det kan
-    vara gamla 1.x-klienter eller Home Assistant-mallar med parametrar som 2.x inte godtar. Exempel som ger 400 i dag:
-    bara `startDate`, datum som millisekunder och `period=raw`. Åtgärd: logga orsaken och querysträngen (utan IP) på
-    info-nivå för 400-svar under `/api/`, eller sätt `SPOTWEB_ACCESS_LOG=1` en tid. Bestäm sedan om något ska godtas
-    igen eller bara dokumenteras. Detsamma gäller `/{country}` (150 av 193 svarar 4xx), men där är det troligen
-    sökrobotar.
+61. **60 % av anropen till `/api/v2/spot` svarar 400.** Den 28 nov fick 71 av 117 anrop 400. Det kan vara gamla
+    1.x-klienter eller Home Assistant-mallar med parametrar som 2.x inte godtar. Exempel som ger 400 i dag: bara
+    `startDate`, datum som millisekunder och `period=raw`. Sedan 2.11.1 loggas varje 400-svar under `/api/` med
+    querysträng och user agent (högst 30 per minut, ingen IP):
+    `journalctl -u spotweb | grep 'refused (400)'`. Kvar: läs loggen efter några dagar och bestäm om något ska
+    godtas igen eller bara dokumenteras.
 
 ### P2 – Ny data från ENTSO-e
 
@@ -54,13 +45,8 @@ PR:erna och i git-historiken.
     ett eget kort när jobben ändå byggs ut för punkt 50.
 57. **Spara kartan som bild** för delning: PNG från SVG:n i klienten, med teckenförklaring och tidpunkt. Kan senare
     återanvändas som delningsbild för nyheter.
-62. **Vänligare adresser:** permanent omdirigering av `/sv/se3` och `/sv/SE3/` till `/sv/SE3`, som i dag ger 404.
-    Kolla först i loggen (punkt 61) vilka adresser som faktiskt efterfrågas.
 63. **Manuellt val av tema** (ljust/mörkt/system) i inställningarna. I dag följs bara `prefers-color-scheme`
     (punkt 22).
-64. **Borttagna jobb visas i statusen.** `/api/v2/status` visar fortfarande jobbet `news` från före 2.9.0, eftersom
-    det listar senaste raden per jobb i `job_run`. Det försvinner av sig självt när raden rensas efter 30 dagar, men
-    det är enkelt att bara visa jobb som finns.
 
 ### Strukna
 
@@ -72,15 +58,17 @@ PR:erna och i git-historiken.
 
 ## Att följa upp i driften
 
-- **LT saknar morgondagens priser (28 nov, 22:54 UTC).** `healthy: false`. Prisjobbet frågar varje timme men får
-  inget, medan LV och EE är kompletta. Tidigare dygn är kompletta (96 kvartar), så det är troligen ENTSO-e. Kontrollera
-  att datan kommer, och att varningen försvinner av sig själv.
+- **LT saknar priser för 29 nov.** Prisjobbet frågar varje timme men får inget, medan LV och EE är kompletta och
+  tidigare dygn är kompletta (96 kvartar). Det är troligen ett glapp hos ENTSO-e. Kontrollera att datan kommer.
+  Hälsokontrollen kräver morgondagens priser först efter 15:00 (från 2.11.1, tidigare 14:00), eftersom de ibland
+  kommer sent.
 - **Flöden:** alla gränser utom IT-CNOR–IT-SARD (SACOI) har data, även DE-LU och GB. Kontrollera om ENTSO-e alls
   publicerar A11 för den gränsen, och ta annars bort den ur `BORDERS`.
 - **Planerade flöden (52):** vilka gränser som svarar på A09 och A61 efter införandet av flödesbaserad
   kapacitetsberäkning, och om A09 behöver `A05` i stället för `A01` någonstans. Senaste körningen: 178 anrop, 122
   kompletta.
-- **Magasin (51):** IT-Nord, LV och CH svarar. CH ligger en vecka efter de andra. Följ upp efter punkt 60.
+- **Magasin (51):** IT-Nord, LV och CH svarar. CH ligger en vecka efter de andra. Kontrollera efter första körningen med 2.11.1
+  (10:35) att `change` inte längre är 0,0 och att `week` är förra veckan.
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -107,9 +95,14 @@ av sidan (42, #78).
 
 **Kartan och mer data (punkt 43–48, 51–53, 55, 58):** import/export på område och land (43), pilar med riktning,
 rörelse och tooltip (44), fri zoom och anpassade etiketter (45), tidsreglage (46), minsta spännvidd i färgskalan
-(47), mer i kartpanelen (48), vattenmagasin A72 (51, men se punkt 60), planerade flöden och kapacitet A09/A61 (52),
+(47), mer i kartpanelen (48), vattenmagasin A72 (51), planerade flöden och kapacitet A09/A61 (52),
 förnybart, fossilfritt och CO₂ som kartlager (53), `flow` med timmedel efter 90 dagar (55) och kompaktare huvud på
 mobil (58).
+
+**2.11.1:** magasinen sparar bara veckor som har slutat och fyller inte ut efter sista punkten, och jobbet
+ersätter de senaste 8 veckorna, så de påhittade veckorna försvinner (60). 400-svar från API:t loggas (61, första
+delen). `/sv/se3`, `/SV/SE3`, `/sv/SE3/` och `/elomrade/se3` omdirigeras permanent till `/sv/SE3` (62). Borttagna
+jobb visas inte i statusen (64). Hälsokontrollen väntar på morgondagens priser till 15:00.
 
 **Senare (2.6–2.11):** 8 nya länder och italienska, polska och portugisiska (#80, 12 språk), växelkursen på en
 andra axel i långtidsdiagrammen (#84, #86), nyhetstjänsten för en extern skribent med `/news`, Atom, sitemap och

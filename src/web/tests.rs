@@ -306,9 +306,20 @@ async fn redirects_static_and_404() {
     let (s, _, h) = get(&app, "/fi?lang=sv").await;
     assert_eq!(s, StatusCode::PERMANENT_REDIRECT);
     assert_eq!(h["location"], "/fi/FI?lang=sv");
-    let (s, _, h) = get(&app, "/elomrade/SE3").await;
-    assert_eq!(s, StatusCode::PERMANENT_REDIRECT);
-    assert_eq!(h["location"], "/sv/SE3");
+    for (from, to) in [
+        ("/elomrade/SE3", "/sv/SE3"),
+        ("/elomrade/se3", "/sv/SE3"),
+        ("/sv/se3", "/sv/SE3"),
+        ("/SV/SE3", "/sv/SE3"),
+        ("/sv/SE3/", "/sv/SE3"),
+        ("/de/de-lu?lang=en", "/de/DE-LU?lang=en"),
+    ] {
+        let (s, _, h) = get(&app, from).await;
+        assert_eq!(s, StatusCode::PERMANENT_REDIRECT, "{from}");
+        assert_eq!(h["location"], to, "{from}");
+    }
+    let (s, _, _) = get(&app, "/sv/se9").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, body, _) = get(&app, "/robots.txt").await;
     assert_eq!(s, StatusCode::OK);
     assert!(body.contains("Sitemap: https://example.test/sitemap.xml"));

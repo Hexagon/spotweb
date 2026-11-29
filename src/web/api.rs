@@ -513,7 +513,11 @@ pub async fn status(State(st): State<WebState>) -> Response {
         .run(|c| {
             Ok((
                 crate::db::queries::data_freshness(c)?,
-                crate::db::queries::latest_job_runs(c)?,
+                crate::db::queries::latest_job_runs(c)?
+                    .into_iter()
+                    // Rows of jobs that no longer exist (`news` before 2.9.0) stay until cleanup
+                    .filter(|r| crate::jobs::Job::ALL.iter().any(|j| j.name() == r.job))
+                    .collect::<Vec<_>>(),
             ))
         })
         .await;

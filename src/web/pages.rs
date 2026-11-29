@@ -736,15 +736,23 @@ pub async fn area(
     uri: Uri,
     headers: HeaderMap,
 ) -> PageResult {
-    if cid == "elomrade" {
-        return Ok(moved(format!("/sv/{aname}"), &uri));
+    let aname = aname.strip_suffix('/').unwrap_or(&aname);
+    let wanted = if cid == "elomrade" {
+        "sv"
+    } else {
+        cid.as_str()
+    };
+    // Other letter case (`/SV/se3`), a trailing slash and the 1.x `/elomrade/SE3` lead to the
+    // one address of the page
+    let Some(c) = find_country(&wanted.to_ascii_lowercase()) else {
+        return Ok(not_found_page(&st, &uri, &headers).await);
+    };
+    let Some(a) = c.areas.iter().find(|a| a.name.eq_ignore_ascii_case(aname)) else {
+        return Ok(not_found_page(&st, &uri, &headers).await);
+    };
+    if c.id != cid || a.name != aname || uri.path().ends_with('/') {
+        return Ok(moved(format!("/{}/{}", c.id, a.name), &uri));
     }
-    let Some(c) = find_country(&cid) else {
-        return Ok(not_found_page(&st, &uri, &headers).await);
-    };
-    let Some(a) = c.areas.iter().find(|a| a.name == aname) else {
-        return Ok(not_found_page(&st, &uri, &headers).await);
-    };
     let lang = detect_lang(&uri, &headers);
     let i18n = &st.app.i18n;
     let names = [("area", a.name), ("long", a.long)];
