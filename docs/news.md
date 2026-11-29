@@ -71,8 +71,10 @@ languages:
 - `/news` and `/news/{country}` list only items in the visitor's language. A switch ("Also show news in other
   languages", `?all_langs=1`, not indexed) lists the others too, in English or else their first language.
 - The item page opened without `?lang=` shows the text in English (or its first language) and the rest of the page in
-  the visitor's language, with the canonical url pointing at that language. With `?lang=` of a language it lacks, it
-  redirects to the English version (or its first language).
+  the visitor's language, with the canonical url pointing at that language. With `?lang=` of a language it lacks, the
+  page is in that language and the text in English (or its first language), without a redirect.
+- `?lang=` on an item page is not remembered as the site language (links from search engines and feeds carry the
+  item's language). The language switch on the page adds `&pick=1`, which is remembered like on other pages.
 - Feeds and `/api/v2/news` leave it out.
 
 Country news can therefore be published in that country's languages only.
