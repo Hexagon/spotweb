@@ -1020,8 +1020,6 @@ const RESERVOIR_HISTORY_YEAR: i16 = 2015;
 /// Weeks fetched again on every run, for new and revised values
 const RESERVOIR_RECENT_WEEKS: i64 = 8;
 
-/// Weekly reservoir filling per zone. Zones that do not report it answer "no data" and cost one
-/// request a day. The first time a zone has data, its history is fetched a year at a time.
 /// `(period, MWh)` of the weeks that have ended by `now`. A week is published after it ends,
 /// so a value for the running week can only be the previous one repeated.
 fn finished_weeks(points: Vec<crate::entsoe::Point>, now: i64) -> Vec<(i64, f64)> {
@@ -1033,6 +1031,8 @@ fn finished_weeks(points: Vec<crate::entsoe::Point>, now: i64) -> Vec<(i64, f64)
         .collect()
 }
 
+/// Weekly reservoir filling per zone. Zones that do not report it answer "no data" and cost one
+/// request a day. The first time a zone has data, its history is fetched a year at a time.
 async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
     let results = for_each_area(Job::Reservoirs, |_country, area| {
         let app = app.clone();
