@@ -162,6 +162,18 @@ fn period_points(
     value_tag: &str,
     curve_type: Option<&str>,
 ) -> Option<(String, Vec<(i64, f64)>)> {
+    period_points_filled(period, value_tag, curve_type, true)
+}
+
+/// [`period_points`], where `fill_to_end: false` stops after the last stated point instead of
+/// repeating it up to the end of the period. ENTSO-e answers A72 with a period up to the end of
+/// the requested range, so filling to the end invents weeks that are not published yet.
+fn period_points_filled(
+    period: &Element,
+    value_tag: &str,
+    curve_type: Option<&str>,
+    fill_to_end: bool,
+) -> Option<(String, Vec<(i64, f64)>)> {
     let ti = period.child("timeInterval")?;
     let start = parse_time(ti.text_of("start")?)?;
     let end = parse_time(ti.text_of("end")?)?;
@@ -179,9 +191,14 @@ fn period_points(
     let expected = ((end - start) + step - 1) / step;
     let mut out = Vec::with_capacity(expected.max(0) as usize);
     if curve_type == Some("A03") && (points.len() as i64) < expected {
+        let last = if fill_to_end {
+            expected
+        } else {
+            points.last().map_or(0, |p| p.0.min(expected))
+        };
         let mut it = points.iter().peekable();
         let mut current: Option<f64> = None;
-        for pos in 1..=expected {
+        for pos in 1..=last {
             while let Some(&&(p, v)) = it.peek() {
                 if p <= pos {
                     if p == pos {
@@ -276,6 +293,16 @@ pub fn parse_generation(xml_doc: &str) -> anyhow::Result<Vec<GenerationPoint>> {
 }
 
 pub fn parse_load(xml_doc: &str) -> anyhow::Result<Vec<Point>> {
+    parse_quantities(xml_doc, true)
+}
+
+/// Stored energy in hydro reservoirs (A72), MWh per week. Same layout as load, but the last
+/// stated week is not repeated to the end of the period (see [`period_points_filled`]).
+pub fn parse_reservoirs(xml_doc: &str) -> anyhow::Result<Vec<Point>> {
+    parse_quantities(xml_doc, false)
+}
+
+fn parse_quantities(xml_doc: &str, fill_to_end: bool) -> anyhow::Result<Vec<Point>> {
     let root = xml::parse(xml_doc)?;
     if !check_acknowledgement(&root)? {
         return Ok(vec![]);
@@ -287,7 +314,7 @@ pub fn parse_load(xml_doc: &str) -> anyhow::Result<Vec<Point>> {
     for ts in root.children("TimeSeries") {
         let curve = ts.text_of("curveType");
         for period in ts.children("Period") {
-            if let Some((res, pts)) = period_points(period, "quantity", curve) {
+            if let Some((res, pts)) = period_points_filled(period, "quantity", curve, fill_to_end) {
                 out.extend(pts.into_iter().map(|(t, v)| Point {
                     start: t,
                     interval: res.clone(),
@@ -590,8 +617,7 @@ impl Client {
         p.extend(Self::range(start, end));
         let mut out = vec![];
         for doc in self.query(&p).await? {
-            // Same document layout as load: GL_MarketDocument with `quantity`
-            out.extend(parse_load(&doc)?);
+            out.extend(parse_reservoirs(&doc)?);
         }
         Ok(out)
     }
@@ -764,6 +790,40 @@ mod tests {
     </Period>
   </TimeSeries>
 </Publication_MarketDocument>"#;
+
+    #[test]
+    fn reservoirs_stop_at_the_last_week() {
+        // ENTSO-e answers with a period up to the end of the requested range: four weeks, of
+        // which only the first two are published (A03, so week 2 repeats week 1)
+        let doc = r#"<GL_MarketDocument>
+  <TimeSeries>
+    <curveType>A03</curveType>
+    <Period>
+      <timeInterval><start>2026-11-01T23:00Z</start><end>2026-11-29T23:00Z</end></timeInterval>
+      <resolution>P7D</resolution>
+      <Point><position>1</position><quantity>100</quantity></Point>
+      <Point><position>3</position><quantity>120</quantity></Point>
+    </Period>
+  </TimeSeries>
+</GL_MarketDocument>"#;
+        let week = 7 * 24 * 3_600_000;
+        let start = parse_time("2026-11-01T23:00Z").unwrap();
+        let got: Vec<(i64, f64)> = parse_reservoirs(doc)
+            .unwrap()
+            .iter()
+            .map(|p| (p.start, p.value))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (start, 100.0),
+                (start + week, 100.0),
+                (start + 2 * week, 120.0)
+            ]
+        );
+        // Load keeps filling to the end of the period
+        assert_eq!(parse_load(doc).unwrap().len(), 4);
+    }
 
     #[test]
     fn prices_forward_fill_and_zero() {

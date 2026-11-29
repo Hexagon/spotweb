@@ -221,7 +221,7 @@ Everything except the database can be re-created, and even the database can be r
 - `GET /healthz` returns `200 ok` when the process and database are fine.
 - `GET /healthz/data` returns `200 ok` when the data is current and `503` with one problem per line otherwise. Point an
   external monitor (Uptime Kuma, UptimeRobot, Healthchecks…) at it, every 5–15 minutes. Current means: every area has
-  prices for today, and after 14:00 CET for tomorrow too; the newest generation and load are at most 3 hours old.
+  prices for today, and after 15:00 CET for tomorrow too; the newest generation and load are at most 3 hours old.
   Expect an alert if ENTSO-e publishes late, and keep in mind that generation for some areas lags by a few hours.
 - `GET /api/v2/status` has the same verdict as `healthy` and `problems`, the newest price/generation/load timestamps and
   the last run of each job. Also alert if a job keeps reporting `"status": "failed"`.
@@ -236,9 +236,12 @@ Everything except the database can be re-created, and even the database can be r
 - Logs go to the journal; set `RUST_LOG=spotweb=debug` for detail.
 - `http` in `/api/v2/status` counts requests per route since start and for the last summary period: `requests`,
   `p50_ms`/`p95_ms` (upper bound of the bucket: 1, 2, 5, 10, 20, 50 ms … 30 s; `null` above that), `4xx`/`5xx` and `429` (rate limited, also in `4xx`).
-  Bad parameters to `/api/v2/spot` and `/api/v2/hass` are answered with 500 as in 1.x and count as `5xx`. Embedded
+  Bad parameters to the API are answered with 400 (since 2.10.0; 1.x answered 500) and count as `4xx`. Embedded
   files are grouped as `static`, unknown paths as `not found`. The same numbers are logged once a minute
   (`SPOTWEB_HTTP_SUMMARY_SECS`), and `SPOTWEB_ACCESS_LOG=1` logs each request (no IP addresses or query strings).
+- API requests answered with 400 are always logged as `api request refused (400)` with the path, query string and
+  user agent (no IP addresses), at most 30 a minute, so that you can see which parameters clients send:
+  `journalctl -u spotweb | grep 'refused (400)'`.
 
 ## Several instances
 

@@ -481,7 +481,8 @@ pub fn router(app: App) -> Router {
         .route("/healthz/data", get(api::healthz_data))
         .route("/{country}", get(pages::country))
         .route("/{country}/", get(pages::country))
-        .route("/{country}/{area}", get(pages::area));
+        .route("/{country}/{area}", get(pages::area))
+        .route("/{country}/{area}/", get(pages::area));
     // Every embedded static file gets its own route so it wins over `/{country}/{area}`
     for file in Static::iter() {
         r = r.route(&format!("/{file}"), get(static_handler));

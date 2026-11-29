@@ -9,9 +9,9 @@ use crate::countries::COUNTRIES;
 use crate::price::incomplete_days;
 use crate::timeutil::{day_ahead_end, js_iso, local_date, stockholm, ts, HOUR_MS};
 
-/// Day-ahead prices are published around 12:45-13:45 CET; after this local time
+/// Day-ahead prices are published around 12:45-13:45 CET (sometimes later); after this local time
 /// (Europe/Stockholm, CET/CEST) tomorrow's prices are expected for every area.
-pub const TOMORROW_DEADLINE: Time = Time::constant(14, 0, 0, 0);
+pub const TOMORROW_DEADLINE: Time = Time::constant(15, 0, 0, 0);
 /// Load and generation older than this are considered missing
 pub const MAX_AGE_MS: i64 = 3 * HOUR_MS;
 
@@ -139,12 +139,14 @@ mod tests {
 
     #[test]
     fn healthy_before_and_after_publication() {
-        let now = at(21, 13, 30);
-        let h = check(now, &all(21), Some(now - HOUR_MS), Some(now - HOUR_MS));
-        assert_eq!(h.problems, Vec::<String>::new());
-        assert!(h.healthy);
+        // Tomorrow's prices can come in late; until 15:00 that is not a problem
+        for now in [at(21, 13, 30), at(21, 14, 55)] {
+            let h = check(now, &all(21), Some(now - HOUR_MS), Some(now - HOUR_MS));
+            assert_eq!(h.problems, Vec::<String>::new());
+            assert!(h.healthy);
+        }
 
-        let now = at(21, 14, 5);
+        let now = at(21, 15, 5);
         let h = check(now, &all(21), Some(now), Some(now));
         assert!(!h.healthy);
         assert!(h.problems[0].starts_with("prices for tomorrow missing: "));
@@ -187,7 +189,7 @@ mod tests {
             h.problems,
             vec!["prices incomplete: SE3 (2026-11-21), FR (2026-11-21)".to_string()]
         );
-        // Before 14:00 only today is checked, and a missing today is reported as such
+        // Before 15:00 only today is checked, and a missing today is reported as such
         let now = at(21, 13, 0);
         let h = check(now, &prices, Some(now), Some(now));
         assert_eq!(

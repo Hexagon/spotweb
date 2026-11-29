@@ -1020,6 +1020,17 @@ const RESERVOIR_HISTORY_YEAR: i16 = 2015;
 /// Weeks fetched again on every run, for new and revised values
 const RESERVOIR_RECENT_WEEKS: i64 = 8;
 
+/// `(period, MWh)` of the weeks that have ended by `now`. A week is published after it ends,
+/// so a value for the running week can only be the previous one repeated.
+fn finished_weeks(points: Vec<crate::entsoe::Point>, now: i64) -> Vec<(i64, f64)> {
+    const WEEK_MS: i64 = 7 * 24 * HOUR_MS;
+    points
+        .into_iter()
+        .filter(|p| p.start + WEEK_MS <= now)
+        .map(|p| (p.start, p.value))
+        .collect()
+}
+
 /// Weekly reservoir filling per zone. Zones that do not report it answer "no data" and cost one
 /// request a day. The first time a zone has data, its history is fetched a year at a time.
 async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
@@ -1059,10 +1070,14 @@ async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
                     year += 1;
                 }
             }
-            let rows: Vec<(i64, f64)> = points.into_iter().map(|p| (p.start, p.value)).collect();
+            let rows = finished_weeks(points, now.as_millisecond());
+            // The recent weeks are asked for every time, so the answer replaces what is stored
+            // for them (and removes weeks that earlier versions invented, see `finished_weeks`).
+            // An empty answer (no data, or none yet) leaves the stored weeks alone.
+            let replace_from = (!rows.is_empty()).then(|| recent.as_millisecond());
             let n = app
                 .db
-                .run(move |c| Ok(queries::upsert_reservoir(c, name, &rows)?))
+                .run(move |c| Ok(queries::replace_reservoir(c, name, replace_from, &rows)?))
                 .await?;
             Ok(Rows(n, "reservoir"))
         }
@@ -1414,6 +1429,22 @@ mod tests {
     /// `h` hours and `m` minutes (real time) after local midnight of `d`
     fn after_midnight(tz: &TimeZone, d: Date, h: i64, m: i64) -> Timestamp {
         local_midnight(tz, d).timestamp() + SignedDuration::from_mins(h * 60 + m)
+    }
+
+    #[test]
+    fn only_finished_reservoir_weeks() {
+        let week = 7 * 24 * HOUR_MS;
+        let p = |start: i64| crate::entsoe::Point {
+            start,
+            interval: "P7D".into(),
+            value: start as f64,
+        };
+        let now = 10 * week;
+        let got = finished_weeks(vec![p(8 * week), p(9 * week), p(9 * week + 1)], now);
+        assert_eq!(
+            got,
+            vec![(8 * week, 8.0 * week as f64), (9 * week, 9.0 * week as f64)]
+        );
     }
 
     #[test]
