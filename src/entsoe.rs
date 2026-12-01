@@ -141,7 +141,7 @@ fn fmt_time(t: Timestamp) -> String {
 
 /// Civil date and time in UTC to milliseconds
 fn utc_ms(dt: DateTime) -> Option<i64> {
-    dt.to_zoned(TimeZone::UTC)
+    dt.to_zoned_datetime(TimeZone::UTC)
         .ok()
         .map(|z| z.timestamp().as_millisecond())
 }

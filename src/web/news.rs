@@ -28,7 +28,7 @@ fn published_text(st: &WebState, lang: &str, ms: i64) -> String {
     format!(
         "{} {}",
         news::date_short(&st.app.i18n, lang, local_date(&tz, ms)),
-        ts(ms).to_zoned(tz).strftime("%H:%M")
+        ts(ms).to_zoned_datetime(tz).strftime("%H:%M")
     )
 }
 

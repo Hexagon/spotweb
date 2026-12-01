@@ -1317,7 +1317,7 @@ async fn spot_api_converts_with_the_rate_of_each_day() {
     let mut er = BTreeMap::new();
     er.insert("SEK".to_string(), 20.0);
     let p = today
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .unwrap()
         .timestamp()
         .as_millisecond();

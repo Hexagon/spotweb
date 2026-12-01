@@ -61,14 +61,14 @@ pub(super) fn render(st: &WebState, name: &str, mut ctx: Value) -> PageResult {
 
 fn fmt_date(tz: &TimeZone, ms: Option<i64>) -> String {
     ms.and_then(|ms| Timestamp::from_millisecond(ms).ok())
-        .map(|t| t.to_zoned(tz.clone()).date().to_string())
+        .map(|t| t.to_zoned_datetime(tz.clone()).date().to_string())
         .unwrap_or_default()
 }
 
 fn fmt_datetime(tz: &TimeZone, ms: i64) -> String {
     Timestamp::from_millisecond(ms)
         .map(|t| {
-            t.to_zoned(tz.clone())
+            t.to_zoned_datetime(tz.clone())
                 .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
