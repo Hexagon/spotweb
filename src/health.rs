@@ -32,7 +32,7 @@ pub fn check(
 ) -> Health {
     let mut problems = Vec::new();
 
-    let after_deadline = ts(now).to_zoned(stockholm()).time() >= TOMORROW_DEADLINE;
+    let after_deadline = ts(now).to_zoned_datetime(stockholm()).time() >= TOMORROW_DEADLINE;
     let (days, label) = if after_deadline {
         (2, "tomorrow")
     } else {
@@ -97,7 +97,7 @@ mod tests {
     fn at(d: i8, h: i8, m: i8) -> i64 {
         date(2026, 11, d)
             .at(h, m, 0, 0)
-            .to_zoned(stockholm())
+            .to_zoned_datetime(stockholm())
             .unwrap()
             .timestamp()
             .as_millisecond()

@@ -82,7 +82,7 @@ pub fn convert_daily(
             if t >= day_end {
                 let date = crate::timeutil::local_date(tz, t);
                 let utc = date
-                    .to_zoned(TimeZone::UTC)
+                    .to_zoned_datetime(TimeZone::UTC)
                     .map(|z| z.timestamp().as_millisecond())
                     .unwrap_or(t);
                 rate = rates.at(utc).unwrap_or(f64::NAN);

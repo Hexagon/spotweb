@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
+use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
 
@@ -417,7 +417,9 @@ async fn update_currency(app: &App) -> anyhow::Result<Outcome> {
 
 /// Midnight UTC of `d` in ms, where the rate of an ECB date is stored
 fn utc_midnight(d: Date) -> anyhow::Result<i64> {
-    Ok(d.to_zoned(TimeZone::UTC)?.timestamp().as_millisecond())
+    Ok(d.to_zoned_datetime(TimeZone::UTC)?
+        .timestamp()
+        .as_millisecond())
 }
 
 /// One ENTSO-e request with retries for transient errors, followed by the configured pause.
@@ -537,7 +539,7 @@ fn price_fetch_start(
     tz: &TimeZone,
     max_stored: Option<i64>,
     history_start: Date,
-    end: &Zoned,
+    end: &ZonedDateTime,
 ) -> Option<Date> {
     let Some(max) = max_stored else {
         return Some(history_start);
@@ -863,7 +865,7 @@ const LOOKBACK_MS: i64 = 6 * HOUR_MS;
 const FULL_REFRESH_HOUR: i8 = 6;
 
 fn local_hour(tz: &TimeZone, now: Timestamp) -> i8 {
-    now.to_zoned(tz.clone()).hour()
+    now.to_zoned_datetime(tz.clone()).hour()
 }
 
 /// Whether an hourly run at `now` is the daily full refresh
@@ -1052,13 +1054,13 @@ async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
                 let mut year = RESERVOIR_HISTORY_YEAR;
                 loop {
                     let start = jiff::civil::date(year, 1, 1)
-                        .to_zoned(TimeZone::UTC)?
+                        .to_zoned_datetime(TimeZone::UTC)?
                         .timestamp();
                     if start >= recent {
                         break;
                     }
                     let end = jiff::civil::date(year + 1, 1, 1)
-                        .to_zoned(TimeZone::UTC)?
+                        .to_zoned_datetime(TimeZone::UTC)?
                         .timestamp()
                         .min(recent);
                     points.extend(
@@ -1329,7 +1331,7 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    fn matches(&self, t: &Zoned) -> bool {
+    fn matches(&self, t: &ZonedDateTime) -> bool {
         self.minutes.contains(&t.minute()) && self.hours.is_none_or(|h| h.contains(&t.hour()))
     }
 }
@@ -1343,7 +1345,7 @@ pub fn next_run(schedules: &[Schedule], tz: &TimeZone, after: Timestamp) -> Opti
     let mut t = Timestamp::from_second(start).ok()?;
     // Every schedule repeats at least daily; two days covers a DST change
     for _ in 0..2 * 25 * 60 {
-        let z = t.to_zoned(tz.clone());
+        let z = t.to_zoned_datetime(tz.clone());
         if schedules.iter().any(|s| s.matches(&z)) {
             return Some(t);
         }
@@ -1558,8 +1560,12 @@ mod tests {
     #[test]
     fn schedule_next_runs() {
         let tz = stockholm();
-        let local =
-            |d: Date, h: i8, m: i8| d.at(h, m, 0, 0).to_zoned(tz.clone()).unwrap().timestamp();
+        let local = |d: Date, h: i8, m: i8| {
+            d.at(h, m, 0, 0)
+                .to_zoned_datetime(tz.clone())
+                .unwrap()
+                .timestamp()
+        };
         let d = date(2026, 11, 21);
         // Hourly at :05, strictly after the given time
         let s = Job::Load.schedules();
@@ -1571,7 +1577,7 @@ mod tests {
         let mut seen = vec![];
         for _ in 0..6 {
             t = next_run(s, &tz, t).unwrap();
-            seen.push(t.to_zoned(tz.clone()).time().to_string());
+            seen.push(t.to_zoned_datetime(tz.clone()).time().to_string());
         }
         assert_eq!(
             seen,
@@ -1593,13 +1599,13 @@ mod tests {
         let before = local(date(2026, 3, 29), 1, 50);
         let next = next_run(s, &tz, before).unwrap();
         assert_eq!(next.duration_since(before).as_hours(), 1);
-        assert_eq!(next.to_zoned(tz.clone()).hour(), 3);
+        assert_eq!(next.to_zoned_datetime(tz.clone()).hour(), 3);
         // Fall back (25 Oct 2026, 03:00 -> 02:00): 02:50 happens twice, both run
         let first = local(date(2026, 10, 25), 1, 50);
         let a = next_run(s, &tz, first).unwrap();
         let b = next_run(s, &tz, a).unwrap();
-        assert_eq!(a.to_zoned(tz.clone()).hour(), 2);
-        assert_eq!(b.to_zoned(tz.clone()).hour(), 2);
+        assert_eq!(a.to_zoned_datetime(tz.clone()).hour(), 2);
+        assert_eq!(b.to_zoned_datetime(tz.clone()).hour(), 2);
         assert_eq!(b.duration_since(a).as_hours(), 1);
     }
 

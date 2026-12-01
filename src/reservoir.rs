@@ -15,7 +15,7 @@ use serde::Serialize;
 /// which is Sunday evening in UTC, so the middle of the week decides.
 pub fn iso_week(period: i64) -> Option<(i16, i8)> {
     let mid = Timestamp::from_millisecond(period + 3 * 24 * 3_600_000).ok()?;
-    let d = mid.to_zoned(TimeZone::UTC).date().iso_week_date();
+    let d = mid.to_zoned_datetime(TimeZone::UTC).date().iso_week_date();
     Some((d.year(), d.week()))
 }
 
@@ -93,7 +93,7 @@ impl Overview {
     /// The overview with its age at `now` (ms): [`Overview::age_weeks`] and [`Overview::stale`]
     pub fn at(mut self, now: i64) -> Self {
         let today = Timestamp::from_millisecond(now)
-            .map(|t| t.to_zoned(TimeZone::UTC).date())
+            .map(|t| t.to_zoned_datetime(TimeZone::UTC).date())
             .ok();
         let age = match (self.year, self.week, today) {
             (Some(y), Some(w), Some(t)) => week_monday(y, w).and_then(|m| {
@@ -199,7 +199,7 @@ mod tests {
         // Monday 2024-01-01 00:00 CET is Sunday 23:00 UTC
         let p = jiff::civil::date(2023, 12, 31)
             .at(23, 0, 0, 0)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .unwrap()
             .timestamp()
             .as_millisecond();
@@ -245,7 +245,7 @@ mod tests {
         let ms = |y, m, d| {
             jiff::civil::date(y, m, d)
                 .at(12, 0, 0, 0)
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .unwrap()
                 .timestamp()
                 .as_millisecond()

@@ -2,7 +2,7 @@
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan, Zoned};
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 pub const HOUR_MS: i64 = 3_600_000;
 /// Parse an ISO 8601 duration of the form `PT15M`, `PT60M`, `PT1H`, `P1D` to milliseconds.
@@ -53,9 +53,9 @@ pub fn ts(ms: i64) -> Timestamp {
 }
 
 /// First instant of a local calendar day (DST safe: where midnight is skipped, the first time after the gap).
-pub fn local_midnight(tz: &TimeZone, date: Date) -> Zoned {
-    date.to_zoned(tz.clone())
-        .unwrap_or_else(|_| Timestamp::UNIX_EPOCH.to_zoned(tz.clone()))
+pub fn local_midnight(tz: &TimeZone, date: Date) -> ZonedDateTime {
+    date.to_zoned_datetime(tz.clone())
+        .unwrap_or_else(|_| Timestamp::UNIX_EPOCH.to_zoned_datetime(tz.clone()))
 }
 
 /// `[start, end]` in ms for a local calendar day, end inclusive (23:59:59.999)
@@ -78,7 +78,7 @@ pub fn month_range(tz: &TimeZone, date: Date) -> (i64, i64) {
 }
 
 pub fn today(tz: &TimeZone) -> Date {
-    Timestamp::now().to_zoned(tz.clone()).date()
+    Timestamp::now().to_zoned_datetime(tz.clone()).date()
 }
 
 /// `date` plus `days` (negative to go back), saturating at the ends of the supported range
@@ -89,7 +89,7 @@ pub fn add_days(date: Date, days: i64) -> Date {
 /// End of the day-ahead prices `days` days ahead for an area in `tz`, at `now` (ms): local midnight
 /// after `days` days, but no later than the end of that market day in CET. Areas west of CET
 /// (Portugal) get their last local hour of a day with the next day's auction.
-pub fn day_ahead_end(tz: &TimeZone, now: i64, days: i64) -> Zoned {
+pub fn day_ahead_end(tz: &TimeZone, now: i64, days: i64) -> ZonedDateTime {
     let local = local_midnight(tz, add_days(local_date(tz, now), days));
     let market_tz = market_tz();
     let market = local_midnight(&market_tz, add_days(local_date(&market_tz, now), days));
@@ -101,7 +101,7 @@ pub fn day_ahead_end(tz: &TimeZone, now: i64, days: i64) -> Zoned {
 }
 
 pub fn local_date(tz: &TimeZone, ms: i64) -> Date {
-    ts(ms).to_zoned(tz.clone()).date()
+    ts(ms).to_zoned_datetime(tz.clone()).date()
 }
 
 /// Same format as JavaScript `Date.prototype.toJSON()`, e.g. `2024-01-01T23:00:00.000Z`
@@ -121,7 +121,7 @@ pub fn parse_api_date(s: &str, tz: &TimeZone) -> Option<Date> {
         return s.parse::<Date>().ok();
     }
     if let Ok(t) = s.parse::<Timestamp>() {
-        return Some(t.to_zoned(tz.clone()).date());
+        return Some(t.to_zoned_datetime(tz.clone()).date());
     }
     // Something like 2024-01-01T00:00 without zone
     s.get(..10).and_then(|d| d.parse::<Date>().ok())
@@ -142,7 +142,12 @@ pub fn parse_api_instant(s: &str, tz: &TimeZone, end_of_day: bool) -> Option<i64
         }
     }
     let dt = s.parse::<jiff::civil::DateTime>().ok()?;
-    Some(dt.to_zoned(tz.clone()).ok()?.timestamp().as_millisecond())
+    Some(
+        dt.to_zoned_datetime(tz.clone())
+            .ok()?
+            .timestamp()
+            .as_millisecond(),
+    )
 }
 
 #[cfg(test)]
@@ -155,7 +160,7 @@ mod tests {
         // 21 Nov 2026 15:00 CET
         let now = date(2026, 11, 21)
             .at(15, 0, 0, 0)
-            .to_zoned(market_tz())
+            .to_zoned_datetime(market_tz())
             .unwrap()
             .timestamp()
             .as_millisecond();
