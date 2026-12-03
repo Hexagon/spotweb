@@ -16,6 +16,13 @@
     <div class="map-wrap" tabindex="0" aria-label="{{ t('map.zoom_help') }}">
       {% include "partials/map.svg" %}
       <div class="map-tooltip" role="tooltip" hidden></div>
+      <div class="map-layers" role="radiogroup" aria-label="{{ t('map.layer') }}">
+        {%- for l in [["price", '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'], ["renewable", '<path d="M5 21c0-9 5-15 15-16-1 10-6 15-14 15M5 21l8-8"/>'], ["fossil_free", '<path d="M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-2-1-4 0-7zM4 4l16 16"/>'], ["co2", ""], ["balance", ""]] %}
+        <button type="button" role="radio" data-map-layer="{{ l[0] }}" aria-checked="false" aria-label="{{ t('map.layer_' ~ l[0]) }}" title="{{ t('map.layer_' ~ l[0]) }}">
+          {%- if l[1] %}<svg viewBox="0 0 24 24" aria-hidden="true">{{ l[1]|safe }}</svg>{% elif l[0] == "co2" %}<span aria-hidden="true">CO₂</span>{% else %}<span aria-hidden="true">&plusmn;</span>{% endif -%}
+        </button>
+        {%- endfor %}
+      </div>
       <div class="map-zoom" role="group" aria-label="{{ t('map.zoom') }}">
         <button type="button" data-map-zoom="in" aria-label="{{ t('map.zoom_in') }}" title="{{ t('map.zoom_in') }}">+</button>
         <button type="button" data-map-zoom="out" aria-label="{{ t('map.zoom_out') }}" title="{{ t('map.zoom_out') }}">&minus;</button>
@@ -34,15 +41,7 @@
       <button type="button" class="map-live" data-map-live>{{ t("chart.now") }}</button>
     </div>
     <footer class="map-foot">
-      <label class="map-layer small"><span class="muted">{{ t("map.layer") }}</span>
-        <select class="compact-select" data-map-layer>
-          <option value="price">{{ t("map.layer_price") }}</option>
-          <option value="renewable">{{ t("map.layer_renewable") }}</option>
-          <option value="fossil_free">{{ t("map.layer_fossil_free") }}</option>
-          <option value="co2">{{ t("map.layer_co2") }}</option>
-          <option value="balance">{{ t("map.layer_balance") }}</option>
-        </select>
-      </label>
+      <div class="muted small map-layer-name" data-map-layer-name></div>
       <div class="map-legend" aria-hidden="true">
         <span class="muted small" data-legend-lo>{{ t("map.cheap") }}</span>
         <span class="legend-ramp"></span>
@@ -75,6 +74,7 @@
       </select>
       {{ m.share(attrs="data-share-zone") }}
       </div>
+      <a class="btn zone-more" data-zone-link href="/">{{ t("overview.more_about") }} <span data-zone-name></span> &rsaquo;</a>
     </header>
     <div class="zone-stats">
       <div class="zs-now">
@@ -95,6 +95,10 @@
         <div class="muted small" data-zone-span-tomorrow></div>
       </div>
     </div>
+    <div class="zone-months small" data-zone-months hidden>
+      <div><span class="muted" data-zone-month-name></span> <strong data-zone-avg-month>-</strong> <span class="muted" data-zone-span-month></span></div>
+      <div><span class="muted" data-zone-prev-month-name></span> <strong data-zone-avg-prev-month>-</strong> <span class="muted" data-zone-span-prev-month></span></div>
+    </div>
     <div class="zone-chart-head muted small">{{ t("map.today_tomorrow") }}</div>
     <div class="chart chart-small" data-chart="zone"><div class="chart-empty muted">&hellip;</div></div>
     <div class="zone-cheapest small muted" data-zone-cheapest></div>
@@ -111,7 +115,7 @@
         <svg viewBox="0 0 240 40" preserveAspectRatio="none" role="img" data-zone-spark-svg></svg>
       </div>
     </div>
-    <a class="card-foot" data-zone-link href="/">{{ t("overview.more_about") }} <span data-zone-name></span> &rsaquo;</a>
+    <a class="card-foot" data-zone-link-foot href="/">{{ t("overview.more_about") }} <span data-zone-name></span> &rsaquo;</a>
   </aside>
 </section>
 <p class="muted small map-note">{{ t("map.note") }}</p>

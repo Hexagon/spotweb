@@ -97,7 +97,7 @@ are listed. Each item has `id`, `area`, `country`, `day`, `published`, `updated`
 
 Everything a writer needs is in the public API, which it can read locally (`http://127.0.0.1:6000`):
 `/api/v2/spot` (history, any grouping and currency), `/api/v2/hass` (yesterday, today, tomorrow per kWh),
-`/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/status` (data freshness) and `/api/v2/news`
+`/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/month`, `/api/v2/status` (data freshness) and `/api/v2/news`
 (what has already been written, with its facts).
 
 The local news service also has a closed API under `/api/v2/local/` with views of the same data that are easier to
@@ -140,6 +140,21 @@ The state of every zone right now: `price_now`, `today` and `tomorrow` (`avg`, `
 `neighbours` (zones with a border, also outside spotweb), `generation` (`total_mw`, `load_mw`, `net_mw`, `by_type_mw`
 per production type, renewable and fossil free share and carbon intensity in `derived`), `flows_mw` (net export per
 neighbour, positive is export) and `reservoir` (latest week, `vs_median_pct`, `stale`).
+
+#### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
+
+Also public as `/api/v2/month`. Every zone's average of the month (default this month, CET), so far: the stored days of the month, tomorrow
+included once it is published. Per zone:
+
+- `avg` (all intervals of the month), `min` and `max` (single intervals), `days`, `last_day`
+- `cheapest_day` and `priciest_day` (`date`, `avg`)
+- `prev_month` and `same_month_last_year`: their average, `diff` and `pct`
+- `prev_month_same_days`: the same days of the previous month (day 1 up to `last_day`), for a fair comparison of a
+  month that is not over
+- `high_since` and `low_since`: the last month with an average at least (at most) as high and the `months` since;
+  `record: true` when no earlier month comes close; `months` is the number of earlier months stored
+
+`overview` has the cheapest and most expensive zone.
 
 #### Dry run
 

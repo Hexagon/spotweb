@@ -495,6 +495,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v2/status", get(api::status))
         .route("/api/v2/flows", get(api::flows))
         .route("/api/v2/reservoirs", get(api::reservoirs))
+        .route("/api/v2/month", get(local::month_public))
         .route("/healthz", get(api::healthz))
         .route("/healthz/data", get(api::healthz_data))
         .route("/{country}", get(pages::country))
@@ -520,6 +521,7 @@ pub fn news_router(app: App) -> Router {
         .route("/api/v2/local/outages", get(local::outages))
         .route("/api/v2/local/day", get(local::day))
         .route("/api/v2/local/zones", get(local::zones))
+        .route("/api/v2/local/month", get(local::month))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             local::require_token,

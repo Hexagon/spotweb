@@ -1800,3 +1800,20 @@ async fn local_api_is_closed_and_answers() {
     let (_, body, _) = get(&app, "/api/v2/news").await;
     assert!(!body.contains("prov"), "dry run stores nothing");
 }
+
+#[tokio::test]
+async fn month_api_is_public() {
+    let app = test_app();
+    let (s, body, h) = get(&app, "/api/v2/month?area=SE1").await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(h["cache-control"], "public, max-age=300");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["unit"], "EUR/MWh");
+    let z = &v["data"][0];
+    assert_eq!(z["area"], "SE1");
+    assert!(z["avg"].as_f64().unwrap() > 50.0);
+    let (s, _, _) = get(&app, "/api/v2/month?month=2026-1").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = get(&app, "/api/v2/month?area=XX9").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
