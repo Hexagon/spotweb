@@ -310,6 +310,18 @@
       "above_median": "Più acqua nei bacini del normale per la settimana",
       "below_median": "Meno acqua nei bacini del normale per la settimana",
       "note": "Energia accumulata nei bacini alla fine della settimana, secondo ENTSO-e. Lì non viene pubblicata una percentuale di riempimento, quindi la quota è rispetto al valore più alto registrato. Meno acqua del normale di solito significa prezzi dell'elettricità più alti nei Paesi nordici."
+    },
+    "forecast": {
+      "title_tomorrow": "Previsione per domani",
+      "title_today": "Previsione per oggi",
+      "load": "Consumo",
+      "wind": "Eolico",
+      "solar": "Solare",
+      "residual": "Carico residuo",
+      "vs_today": "rispetto a oggi",
+      "share": "del consumo dovrebbe essere coperto da eolico e solare.",
+      "follows": "Il prezzo segue il carico residuo: è più alto quando c'è poco vento e il consumo è elevato.",
+      "note": "Previsioni di consumo e di produzione eolica e solare secondo ENTSO-e, medie orarie. Il carico residuo è il consumo meno eolico e solare, ciò che idroelettrico, nucleare, fossile e importazioni devono coprire. Un carico residuo elevato di solito significa prezzi più alti."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Questi endpoint mostrano solo lo stato attuale e non promettono nulla sulla disponibilità futura. Se ti serve una disponibilità garantita, esegui una tua istanza; il <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">codice sorgente</a> è aperto.",
       "ep_reservoirs": "Energia accumulata nei bacini idroelettrici (GWh) per settimana ISO, per le zone di mercato e i paesi che la comunicano a ENTSO-e (Svezia, Norvegia, Finlandia e altri). L'ultima settimana è confrontata con la stessa settimana dell'anno scorso e con il valore minimo, mediano e massimo della settimana negli anni precedenti. <code>weeks</code> contiene l'intero anno per un grafico.",
       "p_reservoirs_scope": "uno dei due è obbligatorio: zona di mercato (<code>area=NO2</code>) o paese (<code>country=no</code>, la somma delle zone del paese).",
-      "p_flows_planned": "facoltativo. Il piano day-ahead di oggi e domani per confine e ora: <code>scheduled</code> è il flusso netto pianificato (MW) da <code>from</code> a <code>to</code>, <code>capacity</code> la capacità di trasferimento in ciascuna direzione (<code>null</code> dove il confine non ne pubblica)."
+      "p_flows_planned": "facoltativo. Il piano day-ahead di oggi e domani per confine e ora: <code>scheduled</code> è il flusso netto pianificato (MW) da <code>from</code> a <code>to</code>, <code>capacity</code> la capacità di trasferimento in ciascuna direzione (<code>null</code> dove il confine non ne pubblica).",
+      "ep_forecast": "Previsioni orarie di consumo (A65) e di produzione eolica e solare (A69) secondo ENTSO-e, in MW, con il carico residuo (consumo meno eolico e solare) e il prezzo spot (EUR/MWh). Le previsioni per domani sono pubblicate prima dell'asta (consumo) e verso le 18:00 CET (eolico e solare). Sono incluse le medie del giorno, la quota di eolico e solare (<code>renewable_share</code>, %) e la correlazione tra carico residuo e prezzo (<code>price_correlation</code>).",
+      "p_forecast_area": "zona di offerta, ad es. <code>IT-NORD</code>.",
+      "p_forecast_date": "facoltativo, <code>YYYY-MM-DD</code> (giorno locale della zona, al massimo domani). Senza data: oggi e domani, i giorni che hanno previsioni."
     },
     "hass": {
       "page_title": "Home Assistant - sensore del prezzo spot dell'elettricità",

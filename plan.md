@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 3 dec 2026 (2.12.0). Bygget, clippy och de 127 testerna är gröna. Den här versionen bygger på
+Uppdaterad 4 dec 2026 (2.13.0). Bygget, clippy och de 133 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -29,12 +29,6 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P2 – Ny data från ENTSO-e
 
-50. **Prognoser för imorgon:** förbrukningsprognos day-ahead (A65, processType A01), vind- och solprognos (A69,
-    processType A01), och eventuellt den totala produktionsprognosen (A71). De förklarar morgondagens priser: lite vind
-    och hög förbrukning ger dyrt. Nytt jobb efter publiceringen (cirka 18:00 CET), nya tabeller och ett diagram på
-    områdessidan som visar morgondagens pris mot residuallasten (förbrukning minus vind och sol). Det blir ungefär 2–3
-    anrop per område och dygn. Datan bör också finnas i `/api/v2/local/zones` och `day`, eftersom nyhetsskribenten
-    saknar den i dag.
 54. **Installerad effekt (A68, årligen) och tillgänglig kärnkraft.** Med installerad effekt kan utnyttjandet visas
     ("vind 3,1 av 16 GW"). Avbrotten som redan hämtas räcker för en sammanfattning: "Kärnkraft: 5,9 av 7,0 GW
     tillgänglig, Forsmark 3 i revision". Bör också finnas i den lokala API:n för skribenten.
@@ -42,7 +36,7 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 ### P3
 
 56. **Obalanspriser (A85) och reglerkraft**, för den som vill fördjupa sig. Nischat, men enkelt att lägga till som
-    ett eget kort när jobben ändå byggs ut för punkt 50.
+    ett eget kort och ett eget jobb, på samma sätt som prognoserna (punkt 50).
 57. **Spara kartan som bild** för delning: PNG från SVG:n i klienten, med teckenförklaring och tidpunkt. Kan senare
     återanvändas som delningsbild för nyheter.
 63. **Manuellt val av tema** (ljust/mörkt/system) i inställningarna. I dag följs bara `prefers-color-scheme`
@@ -53,7 +47,7 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 - **49 och resten av den automatiska nyhetsspalten (59 c–e):** i 2.9.0 togs de genererade nyheterna bort.
   Nyheter kommer nu bara från en extern skribent via den lokala nyhetstjänsten (`docs/news.md`). Regler för
   magasin, kärnkraft, flaskhalsar, veckosammanfattning och gruppering av områden är skribentens sak. Spotweb
-  levererar datan genom `/api/v2/local/` (punkt 50 och 54 ovan).
+  levererar datan genom `/api/v2/local/` (prognoserna i punkt 50 finns sedan 2.13.0, punkt 54 ovan).
 - **`spotweb news --dry-run`** och backtest av gränser: behövs inte utan egna regler.
 
 ## Att följa upp i driften
@@ -69,6 +63,9 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
   kompletta.
 - **Magasin (51):** IT-Nord, LV och CH svarar. CH ligger en vecka efter de andra. Kontrollera efter första körningen med 2.11.1
   (10:35) att `change` inte längre är 0,0 och att `week` är förra veckan.
+- **Prognoser (50):** kontrollera efter första dygnet vilka områden som svarar på A65 och A69 med processType A01,
+  och att vind och sol finns för imorgon efter 18:20-körningen. Kortet och residuallasten bygger på riktiga svar,
+  som inte har kunnat testas härifrån (punkt 11).
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -107,6 +104,12 @@ jobb visas inte i statusen (64). Hälsokontrollen väntar på morgondagens prise
 **2.12.0:** lagerväljaren på kartan är ikonknappar i kartans hörn, zonpanelen har en tydlig knapp "Mer om
 <område>" överst och visar snittet för månaden hittills och förra månaden. Ny `/api/v2/local/month` för skribenten:
 månadens snitt mot förra månaden, samma dagar förra månaden, samma månad i fjol och högsta/lägsta sedan.
+
+**2.13.0 – prognoser (punkt 50):** nytt jobb `forecasts` (10:20, 18:20, 20:20) hämtar förbrukningsprognos (A65)
+och vind- och solprognos (A69) för idag och imorgon per område, sparas i `forecast` i 90 dagar. Områdessidan har ett
+kort med förbrukning, vind, sol och residuallast mot priset per timme (imorgon när vind och sol har kommit, annars
+idag). Ny `/api/v2/forecast`, och `forecast` i `/api/v2/local/zones` och `day` för skribenten. A71 (total
+produktionsprognos) togs inte med.
 
 **Senare (2.6–2.11):** 8 nya länder och italienska, polska och portugisiska (#80, 12 språk), växelkursen på en
 andra axel i långtidsdiagrammen (#84, #86), nyhetstjänsten för en extern skribent med `/news`, Atom, sitemap och

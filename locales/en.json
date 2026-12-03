@@ -310,6 +310,18 @@
       "above_median": "More water in the reservoirs than normal for the week",
       "below_median": "Less water in the reservoirs than normal for the week",
       "note": "Energy stored in the reservoirs at the end of the week, according to ENTSO-e. A filling percentage is not published there, so the share is of the highest value stored. Less water than normal usually means higher electricity prices in the Nordics."
+    },
+    "forecast": {
+      "title_tomorrow": "Forecast for tomorrow",
+      "title_today": "Forecast for today",
+      "load": "Load",
+      "wind": "Wind",
+      "solar": "Solar",
+      "residual": "Residual load",
+      "vs_today": "vs today",
+      "share": "of the load is expected to be covered by wind and solar.",
+      "follows": "The price follows the residual load: highest when there is little wind and the load is high.",
+      "note": "Forecasts of load, wind and solar power from ENTSO-e, hourly averages. The residual load is the load minus wind and solar, what hydro, nuclear, fossil power and imports have to cover. A high residual load usually means higher prices."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "These endpoints only show the current state and promise nothing about future uptime. If you need guaranteed availability, run your own instance; the <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">source code</a> is open.",
       "ep_reservoirs": "Energy stored in hydro reservoirs (GWh) per ISO week, for bidding zones and countries that report it to ENTSO-e (Sweden, Norway, Finland and others). The latest week is compared with the same week last year and with the lowest, median and highest value of the week in earlier years. <code>weeks</code> has the whole year for a chart.",
       "p_reservoirs_scope": "one of them is required: bidding zone (<code>area=NO2</code>) or country (<code>country=no</code>, the sum of the country's zones).",
-      "p_flows_planned": "optional. Today's and tomorrow's day-ahead plan per border and hour: <code>scheduled</code> is the planned net flow (MW) from <code>from</code> to <code>to</code>, <code>capacity</code> the transfer capacity in each direction (<code>null</code> where the border publishes none)."
+      "p_flows_planned": "optional. Today's and tomorrow's day-ahead plan per border and hour: <code>scheduled</code> is the planned net flow (MW) from <code>from</code> to <code>to</code>, <code>capacity</code> the transfer capacity in each direction (<code>null</code> where the border publishes none).",
+      "ep_forecast": "Forecasts of load (A65) and wind and solar power (A69) per hour from ENTSO-e, in MW, with the residual load (load minus wind and solar) and the spot price (EUR/MWh). Tomorrow's forecasts are published before the auction (load) and around 18:00 CET (wind and solar). The day's averages, the share of wind and solar (<code>renewable_share</code>, %) and the correlation between residual load and price (<code>price_correlation</code>) are included.",
+      "p_forecast_area": "bidding zone, e.g. <code>SE3</code>.",
+      "p_forecast_date": "optional, <code>YYYY-MM-DD</code> (local day of the zone, at most tomorrow). Without a date: today and tomorrow, the days that have forecasts."
     },
     "hass": {
       "page_title": "Home Assistant - electricity spot price sensor",

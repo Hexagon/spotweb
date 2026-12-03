@@ -1821,12 +1821,61 @@ series:
     draw("reservoir", o, (v) => `${twhFmt.format(v)} TWh`);
   };
 
+  // ------------------------------------------------------------- forecast
+  // Forecast load, wind and solar per hour (MW) with the residual load, against the price on a
+  // second axis: little wind and high load usually make the expensive hours
+  const chartForecast = () => {
+    const f = boot.forecast;
+    if (!f || !f.day || !f.day.hours) return;
+    const hrs = f.day.hours;
+    const pts = (k) => hrs.map((h) => ({ x: h.start, y: h[k] === null || h[k] === undefined ? null : h[k] }));
+    const has = (k) => hrs.some((h) => typeof h[k] === "number");
+    const mwSeries = [
+      ["residual", "line", theme.c1, 3, 0],
+      ["load", "line", theme.text, 2, 4],
+      ["wind", "area", PSR_COLORS.wind_0, 1, 0],
+      ["solar", "area", PSR_COLORS.solar_0, 1, 0],
+    ].filter((s) => has(s[0]));
+    if (!mwSeries.length) return;
+    const names = mwSeries.map((s) => t("forecast." + s[0]));
+    const o = baseChart();
+    o.chart.type = "line";
+    o.series = mwSeries.map((s, i) => ({ name: names[i], type: s[1], fmt: mwText, data: pts(s[0]) }));
+    o.colors = mwSeries.map((s) => s[2]);
+    const widths = mwSeries.map((s) => s[3]), dashes = mwSeries.map((s) => s[4]);
+    o.fill = { type: "solid", opacity: mwSeries.map((s) => (s[1] === "area" ? 0.25 : 1)) };
+    const mwAxis = { seriesName: names, forceNiceScale: true, labels: { formatter: (v) => mw(v) }, title: { text: "MW", style: { color: theme.text, fontWeight: 400 } } };
+    o.yaxis = [mwAxis];
+    const n = mwSeries.length;
+    const priced = hrs.some((h) => typeof h.price === "number");
+    if (priced) {
+      const priceName = `${t("chart.price")} (${unit()})`;
+      o.series.push({ name: priceName, type: "line", fmt: priceFmt, data: hrs.map((h) => ({ x: h.start, y: priceRounded(h.price) })) });
+      o.colors.push(theme.c2);
+      widths.push(2);
+      dashes.push(0);
+      o.fill.opacity.push(1);
+      o.yaxis.push({
+        seriesName: priceName, opposite: true, forceNiceScale: true,
+        title: { text: unit(), style: { color: theme.text, fontWeight: 400 } },
+        labels: { formatter: (v) => (v === null || v === undefined ? "" : Number(v).toFixed(Math.min(prefs.decimals, 2))) },
+      });
+    }
+    o.stroke = { width: widths, dashArray: dashes, curve: "stepline" };
+    o.xaxis.labels.format = "HH:mm";
+    o.tooltip.shared = true;
+    o.tooltip.x.format = "HH:mm";
+    o.tooltip.y = { formatter: (v, ctx) => (v === null || v === undefined ? "-" : ctx && ctx.seriesIndex === n ? `${Number(v).toFixed(prefs.decimals)} ${unit()}` : mwText(v)) };
+    if (f.when === "today") o.annotations = nowAnnotation(Date.now() - (Date.now() % HOUR));
+    draw("forecast", o, mwText);
+  };
+
   // -------------------------------------------------------------- lifecycle
   const safe = (fn) => { try { const r = fn(); if (r && r.catch) r.catch((e) => console.error(e)); } catch (e) { console.error(e); } };
   const rerender = () => {
     renderStatic();
     renderNow();
-    [chartAreaToday, () => chartAllAreas("today"), () => chartAllAreas("tomorrow"), chartProduction, chartNet, chartFlows, flowCard, chartReservoir,
+    [chartAreaToday, () => chartAllAreas("today"), () => chartAllAreas("tomorrow"), chartProduction, chartNet, chartFlows, flowCard, chartReservoir, chartForecast,
       chartLongTermArea, chartLongTermCountry, chartThirtyDays, priceTable, hass, mapRender].forEach(safe);
     if (customRun && !$("#custom-result").classList.contains("hidden")) safe(customRun);
     renderStatic();

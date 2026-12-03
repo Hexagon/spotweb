@@ -170,6 +170,41 @@
 </section>
 {% endmacro %}
 
+{# Day-ahead forecast of load, wind and solar, and the residual load against the price #}
+{% macro forecast_card(f, name) %}
+{%- set d = f.day %}
+<section class="card forecast-card" id="forecast" data-live="forecast">
+  <header class="card-head"><h2>{{ t("forecast.title_" ~ f.when) }} &ndash; {{ name }}</h2><span class="muted small">{{ d.day }}</span></header>
+  <div class="stats">
+    <div>
+      <h3>{{ t("forecast.load") }}</h3>
+      <div class="big">{{ mw(d.load) or "-" }} <small>MW</small></div>
+    </div>
+    <div class="right">
+      <h3>{{ t("forecast.residual") }}</h3>
+      <div class="big">{{ mw(d.residual) or "-" }} <small>MW</small></div>
+      {%- if f.vs_today is not none %}<div class="muted">{% if f.vs_today > 0 %}+{% endif %}{{ f.vs_today|round(0)|int }} % {{ t("forecast.vs_today") }}</div>{% endif %}
+    </div>
+    <div>
+      <h3>{{ t("forecast.wind") }}</h3>
+      <div class="big">{{ mw(d.wind) or "-" }} <small>MW</small></div>
+    </div>
+    <div class="right">
+      <h3>{{ t("forecast.solar") }}</h3>
+      <div class="big">{{ mw(d.solar) or "-" }} <small>MW</small></div>
+    </div>
+  </div>
+  {%- if d.renewable_share is not none or (d.price_correlation is not none and d.price_correlation >= 0.6) %}
+  <p class="pad">
+    {%- if d.renewable_share is not none %}<strong>{{ d.renewable_share|round(0)|int }} %</strong> {{ t("forecast.share") }}{% endif %}
+    {%- if d.price_correlation is not none and d.price_correlation >= 0.6 %} {{ t("forecast.follows") }}{% endif %}
+  </p>
+  {%- endif %}
+  <div class="chart" data-chart="forecast"><div class="chart-empty muted">&hellip;</div></div>
+  <p class="pad muted small">{{ t("forecast.note") }}</p>
+</section>
+{% endmacro %}
+
 {% macro flows_card(title) %}
 <section class="card">
   <header class="card-head"><h2>{{ title }} <span class="muted small" data-flows-total></span></h2></header>

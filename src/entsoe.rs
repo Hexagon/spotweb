@@ -601,6 +601,47 @@ impl Client {
         Ok(out)
     }
 
+    /// Day-ahead load forecast (A65, processType A01), MW
+    pub async fn load_forecast(
+        &self,
+        eic: &str,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> anyhow::Result<Vec<Point>> {
+        let mut p = vec![
+            ("documentType", "A65".to_string()),
+            ("processType", "A01".to_string()),
+            ("outBiddingZone_Domain", eic.to_string()),
+        ];
+        p.extend(Self::range(start, end));
+        let mut out = vec![];
+        for doc in self.query(&p).await? {
+            out.extend(parse_load(&doc)?);
+        }
+        Ok(out)
+    }
+
+    /// Day-ahead wind and solar generation forecast (A69, processType A01), MW per production
+    /// type (B16 solar, B18 wind offshore, B19 wind onshore). Zones without it answer "no data".
+    pub async fn wind_solar_forecast(
+        &self,
+        eic: &str,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> anyhow::Result<Vec<GenerationPoint>> {
+        let mut p = vec![
+            ("documentType", "A69".to_string()),
+            ("processType", "A01".to_string()),
+            ("in_Domain", eic.to_string()),
+        ];
+        p.extend(Self::range(start, end));
+        let mut out = vec![];
+        for doc in self.query(&p).await? {
+            out.extend(parse_generation(&doc)?);
+        }
+        Ok(out)
+    }
+
     /// Energy stored in hydro reservoirs at the end of each week (A72, MWh). Not every zone
     /// reports it; those that do not answer with "no data" (an empty list).
     pub async fn reservoirs(
@@ -871,6 +912,36 @@ mod tests {
         assert!(parse_prices(doc).unwrap().is_empty());
         let doc = r#"<Acknowledgement_MarketDocument><Reason><code>401</code><text>bad</text></Reason></Acknowledgement_MarketDocument>"#;
         assert!(parse_prices(doc).is_err());
+    }
+
+    #[test]
+    fn wind_and_solar_forecast_types() {
+        let doc = r#"<GL_MarketDocument>
+          <TimeSeries><businessType>A94</businessType><inBiddingZone_Domain.mRID>X</inBiddingZone_Domain.mRID>
+            <MktPSRType><psrType>B16</psrType></MktPSRType><curveType>A01</curveType>
+            <Period><timeInterval><start>2026-12-03T23:00Z</start><end>2026-12-04T00:00Z</end></timeInterval>
+              <resolution>PT15M</resolution>
+              <Point><position>1</position><quantity>0</quantity></Point>
+              <Point><position>2</position><quantity>1</quantity></Point>
+              <Point><position>3</position><quantity>2</quantity></Point>
+              <Point><position>4</position><quantity>3</quantity></Point>
+            </Period></TimeSeries>
+          <TimeSeries><businessType>A94</businessType><inBiddingZone_Domain.mRID>X</inBiddingZone_Domain.mRID>
+            <MktPSRType><psrType>B19</psrType></MktPSRType><curveType>A01</curveType>
+            <Period><timeInterval><start>2026-12-03T23:00Z</start><end>2026-12-04T00:00Z</end></timeInterval>
+              <resolution>PT60M</resolution>
+              <Point><position>1</position><quantity>812</quantity></Point>
+            </Period></TimeSeries>
+        </GL_MarketDocument>"#;
+        let p = parse_generation(doc).unwrap();
+        assert_eq!(p.len(), 5);
+        let kinds: Vec<_> = p
+            .iter()
+            .filter_map(|g| crate::forecast::psr_kind(&g.psr))
+            .collect();
+        assert_eq!(kinds, ["solar", "solar", "solar", "solar", "wind_onshore"]);
+        assert_eq!(p[4].value, 812.0);
+        assert!(!p[4].consumption);
     }
 
     #[test]

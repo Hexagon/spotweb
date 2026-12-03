@@ -310,6 +310,18 @@
       "above_median": "Mehr Wasser in den Speichern als für die Woche üblich",
       "below_median": "Weniger Wasser in den Speichern als für die Woche üblich",
       "note": "Am Ende der Woche in den Speicherseen gespeicherte Energie laut ENTSO-e. Ein Füllstand in Prozent wird dort nicht veröffentlicht, daher bezieht sich der Anteil auf den höchsten gespeicherten Wert. Weniger Wasser als üblich bedeutet im Norden meist höhere Strompreise."
+    },
+    "forecast": {
+      "title_tomorrow": "Prognose für morgen",
+      "title_today": "Prognose für heute",
+      "load": "Last",
+      "wind": "Wind",
+      "solar": "Solar",
+      "residual": "Residuallast",
+      "vs_today": "ggü. heute",
+      "share": "der Last sollen voraussichtlich Wind und Sonne decken.",
+      "follows": "Der Preis folgt der Residuallast: am teuersten bei wenig Wind und hoher Last.",
+      "note": "Prognosen für Last, Wind- und Solarstrom laut ENTSO-e, Stundenmittel. Die Residuallast ist die Last abzüglich Wind und Sonne, also das, was Wasserkraft, Kernkraft, fossile Kraftwerke und Importe decken müssen. Eine hohe Residuallast bedeutet meist höhere Preise."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Diese Endpunkte zeigen nur den aktuellen Zustand und versprechen nichts über die künftige Verfügbarkeit. Wenn Sie garantierte Verfügbarkeit brauchen, betreiben Sie eine eigene Instanz; der <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">Quellcode</a> ist offen.",
       "ep_reservoirs": "In Speicherseen gespeicherte Energie (GWh) pro ISO-Woche für Gebotszonen und Länder, die sie an ENTSO-e melden (Norwegen, Schweden, Finnland, Österreich, Schweiz u. a.). Die letzte Woche wird mit derselben Woche im Vorjahr und mit dem niedrigsten, mittleren und höchsten Wert der Woche in früheren Jahren verglichen. <code>weeks</code> enthält das ganze Jahr für ein Diagramm.",
       "p_reservoirs_scope": "eines davon ist erforderlich: Gebotszone (<code>area=NO2</code>) oder Land (<code>country=no</code>, die Summe seiner Zonen).",
-      "p_flows_planned": "optional. Der Day-Ahead-Plan für heute und morgen je Grenze und Stunde: <code>scheduled</code> ist der geplante Nettofluss (MW) von <code>from</code> nach <code>to</code>, <code>capacity</code> die Übertragungskapazität je Richtung (<code>null</code>, wo die Grenze keine veröffentlicht)."
+      "p_flows_planned": "optional. Der Day-Ahead-Plan für heute und morgen je Grenze und Stunde: <code>scheduled</code> ist der geplante Nettofluss (MW) von <code>from</code> nach <code>to</code>, <code>capacity</code> die Übertragungskapazität je Richtung (<code>null</code>, wo die Grenze keine veröffentlicht).",
+      "ep_forecast": "Prognosen für Last (A65) sowie Wind- und Solarstrom (A69) pro Stunde von ENTSO-e, in MW, mit der Residuallast (Last minus Wind und Sonne) und dem Spotpreis (EUR/MWh). Die Prognosen für morgen erscheinen vor der Auktion (Last) und gegen 18 Uhr MEZ (Wind und Sonne). Enthalten sind die Tagesmittel, der Anteil von Wind und Sonne (<code>renewable_share</code>, %) und die Korrelation zwischen Residuallast und Preis (<code>price_correlation</code>).",
+      "p_forecast_area": "Gebotszone, z. B. <code>DE-LU</code>.",
+      "p_forecast_date": "optional, <code>YYYY-MM-DD</code> (lokaler Tag der Zone, höchstens morgen). Ohne Datum: heute und morgen, die Tage mit Prognosen."
     },
     "hass": {
       "page_title": "Home Assistant - Sensor für Strom-Spotpreise",

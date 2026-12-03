@@ -310,6 +310,18 @@
       "above_median": "Mais água nas albufeiras do que o normal para a semana",
       "below_median": "Menos água nas albufeiras do que o normal para a semana",
       "note": "Energia armazenada nas albufeiras no fim da semana, segundo a ENTSO-e. Não é publicada aí uma percentagem de enchimento, por isso a quota refere-se ao valor mais alto registado. Menos água do que o normal costuma significar preços da eletricidade mais altos nos países nórdicos."
+    },
+    "forecast": {
+      "title_tomorrow": "Previsão para amanhã",
+      "title_today": "Previsão para hoje",
+      "load": "Consumo",
+      "wind": "Eólica",
+      "solar": "Solar",
+      "residual": "Carga residual",
+      "vs_today": "face a hoje",
+      "share": "do consumo deverá ser coberto por eólica e solar.",
+      "follows": "O preço acompanha a carga residual: é mais alto quando há pouco vento e consumo elevado.",
+      "note": "Previsões de consumo e de produção eólica e solar segundo a ENTSO-e, médias horárias. A carga residual é o consumo menos a eólica e a solar, o que a hídrica, a nuclear, as centrais fósseis e as importações têm de cobrir. Uma carga residual elevada costuma significar preços mais altos."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Estes endpoints mostram apenas o estado atual e não prometem nada sobre a disponibilidade futura. Se precisar de disponibilidade garantida, execute a sua própria instância; o <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">código-fonte</a> é aberto.",
       "ep_reservoirs": "Energia armazenada nas albufeiras hidroelétricas (GWh) por semana ISO, para as zonas de licitação e países que a comunicam à ENTSO-e (Suécia, Noruega, Finlândia e outros). A última semana é comparada com a mesma semana do ano passado e com o valor mínimo, mediano e máximo da semana em anos anteriores. <code>weeks</code> tem o ano inteiro para um gráfico.",
       "p_reservoirs_scope": "um deles é obrigatório: zona de licitação (<code>area=NO2</code>) ou país (<code>country=no</code>, a soma das zonas do país).",
-      "p_flows_planned": "opcional. O plano day-ahead de hoje e amanhã por fronteira e hora: <code>scheduled</code> é o fluxo líquido planeado (MW) de <code>from</code> para <code>to</code>, <code>capacity</code> a capacidade de transferência em cada sentido (<code>null</code> onde a fronteira não a publica)."
+      "p_flows_planned": "opcional. O plano day-ahead de hoje e amanhã por fronteira e hora: <code>scheduled</code> é o fluxo líquido planeado (MW) de <code>from</code> para <code>to</code>, <code>capacity</code> a capacidade de transferência em cada sentido (<code>null</code> onde a fronteira não a publica).",
+      "ep_forecast": "Previsões horárias de consumo (A65) e de produção eólica e solar (A69) segundo a ENTSO-e, em MW, com a carga residual (consumo menos eólica e solar) e o preço spot (EUR/MWh). As previsões de amanhã são publicadas antes do leilão (consumo) e por volta das 18:00 CET (eólica e solar). Inclui as médias do dia, a quota de eólica e solar (<code>renewable_share</code>, %) e a correlação entre carga residual e preço (<code>price_correlation</code>).",
+      "p_forecast_area": "zona de licitação, p. ex. <code>PT</code>.",
+      "p_forecast_date": "opcional, <code>YYYY-MM-DD</code> (dia local da zona, no máximo amanhã). Sem data: hoje e amanhã, os dias que têm previsões."
     },
     "hass": {
       "page_title": "Home Assistant - sensor do preço spot da eletricidade",

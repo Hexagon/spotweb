@@ -19,6 +19,10 @@
   {{ m.ad(adsense) }}
 </div>
 
+{%- if forecast %}
+{{ m.forecast_card(forecast, area.name) }}
+{%- endif %}
+
 <div class="grid grid-2">
   {{ m.chart_card(t("generation.production") ~ " - " ~ area.name ~ " - " ~ t("chart.yesterday_and_today"), "production") }}
   {{ m.chart_card(t("chart.net_production") ~ " - " ~ area.name ~ " - " ~ t("chart.yesterday_and_today"), "net") }}

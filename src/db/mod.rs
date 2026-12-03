@@ -259,6 +259,23 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     CREATE INDEX outage_dates ON outage (end_date, start_date);
     "#,
     ),
+    (
+        11,
+        "day-ahead forecasts",
+        // Per zone (`SE3`): `load` (A65, processType A01), `solar`, `wind_onshore` and
+        // `wind_offshore` (A69, processType A01), MW
+        r#"
+    CREATE TABLE forecast (
+        area     TEXT    NOT NULL,
+        kind     TEXT    NOT NULL,
+        period   INTEGER NOT NULL,
+        interval TEXT    NOT NULL,
+        value    REAL    NOT NULL,
+        PRIMARY KEY (area, kind, period, interval)
+    ) WITHOUT ROWID;
+    CREATE INDEX forecast_period ON forecast (period);
+    "#,
+    ),
 ];
 
 /// See [`Db::optimize`]

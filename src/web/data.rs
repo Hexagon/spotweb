@@ -663,6 +663,47 @@ pub async fn reservoirs(
         .await
 }
 
+/// Forecast load, wind, solar and residual load per hour of a zone's local day, without prices
+pub async fn forecast_hours(
+    app: &App,
+    country: &Country,
+    area: &'static str,
+    date: Date,
+) -> anyhow::Result<Arc<Vec<crate::forecast::Hour>>> {
+    let (from, end) = day_range(&country.timezone(), date);
+    let to = end + 1;
+    let db = app.db.clone();
+    app.cache
+        .get_or_load(
+            "forecast",
+            format!("{area}:{date}"),
+            Duration::from_secs(30 * MIN),
+            || async move {
+                let rows = db
+                    .run(move |c| Ok(queries::forecast_rows(c, area, from, to)?))
+                    .await?;
+                Ok(crate::forecast::hours(&rows, from, to))
+            },
+        )
+        .await
+}
+
+/// [`forecast_hours`] with the day's prices per hour, and the averages of the day
+pub async fn forecast_day(
+    app: &App,
+    country: &Country,
+    area: &'static str,
+    date: Date,
+) -> anyhow::Result<crate::forecast::Day> {
+    let hours = forecast_hours(app, country, area, date).await?;
+    let prices = day_series(app, country, area, date).await?;
+    Ok(crate::forecast::day(
+        date.to_string(),
+        (*hours).clone(),
+        &prices.points,
+    ))
+}
+
 /// Day-ahead plan per border for the hours in `[from, to)`: the scheduled commercial exchange
 /// netted per border (like [`border_flows`]) and the transfer capacity per direction
 #[derive(Debug, Clone, Default, Serialize)]
