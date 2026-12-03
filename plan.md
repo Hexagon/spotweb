@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 4 dec 2026 (2.13.0). Bygget, clippy och de 133 testerna är gröna. Den här versionen bygger på
+Uppdaterad 4 dec 2026 (2.13.1). Bygget, clippy och de 140 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -16,10 +16,6 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P1
 
-11. **Testa ENTSO-e-parsningen mot riktiga svar.** Spara XML-svar från produktionen under `tests/fixtures/`: A44 med
-    15-minutersupplösning, A75, A65, A11, A72 (ett riktigt svar bekräftar orsaken till punkt 60), A09/A61 (punkt 52 behöver fortfarande kontrolleras mot
-    riktiga svar) och en zip med A77/A80. Det kräver en ENTSO-e-token, så det görs lättast på servern, t.ex. med ett
-    litet `spotweb fetch-fixture`-kommando eller med curl. Dagens tester använder handskrivna XML-snuttar.
 61. **60 % av anropen till `/api/v2/spot` svarar 400.** Den 28 nov fick 71 av 117 anrop 400. Det kan vara gamla
     1.x-klienter eller Home Assistant-mallar med parametrar som 2.x inte godtar. Exempel som ger 400 i dag: bara
     `startDate`, datum som millisekunder och `period=raw`. Sedan 2.11.1 loggas varje 400-svar under `/api/` med
@@ -115,3 +111,9 @@ produktionsprognos) togs inte med.
 andra axel i långtidsdiagrammen (#84, #86), nyhetstjänsten för en extern skribent med `/news`, Atom, sitemap och
 `/api/v2/news` (#87, #88), den stängda lokala API:n `/api/v2/local/` (#89), siffror i sjusegmentsstil (#83),
 AI-märkning av nyheter, ny favicon och og:image (#93) och engelsk reserv i nyhetsrutorna (#94).
+
+**2.13.1 – fixturer från ENTSO-e (punkt 11):** riktiga svar hämtas med `scripts/fetch-entsoe-fixtures.sh` och fuzzas
+(värden ±15 %, påhittade anläggningar och id:n) till `tests/fixtures/entsoe/`: A44 i 15 minuter, A75, A65, A72, A11,
+A09, A61, kvittens utan data och zip:ar med A80/A77. Testerna ligger i `fixture_tests` i `src/entsoe.rs`, och hur de
+uppdateras står i `docs/testing.md`. A61 för SE3→FI svarar "no matching data" (flödesbaserad gräns), och A61 för
+DK1→DE-LU har en enda punkt som fylls ut till hela dygnet.
