@@ -1035,3 +1035,136 @@ mod tests {
         assert!(o.iter().all(|o| o.doc_status.is_none()));
     }
 }
+
+/// Parsing of real (fuzzed) ENTSO-e responses from `tests/fixtures/entsoe/`, see `docs/testing.md`.
+/// The assertions are about structure and plausible ranges, so refreshed fixtures still pass.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+
+    const QUARTER: i64 = 15 * 60_000;
+
+    macro_rules! fixture {
+        ($name:literal) => {
+            include_str!(concat!("../tests/fixtures/entsoe/", $name))
+        };
+    }
+
+    /// Consecutive quarter-hours from the first point, no gaps or duplicates
+    fn assert_quarter_hours(points: &[Point], n: usize) {
+        assert_eq!(points.len(), n);
+        assert!(points.iter().all(|p| p.interval == "PT15M"));
+        for w in points.windows(2) {
+            assert_eq!(w[1].start - w[0].start, QUARTER);
+        }
+    }
+
+    #[test]
+    fn prices_two_delivery_days_in_quarter_hours() {
+        let p = parse_prices(fixture!("a44-se3.xml")).unwrap();
+        // A UTC day overlaps two delivery days (23:00Z to 23:00Z), both are returned
+        assert_quarter_hours(&p, 2 * 96);
+        assert!(p.iter().all(|p| (-500.0..=4000.0).contains(&p.value)));
+    }
+
+    #[test]
+    fn acknowledgement_without_data_is_empty() {
+        assert!(parse_prices(fixture!("a44-ack-no-data.xml"))
+            .unwrap()
+            .is_empty());
+        assert!(parse_flows(fixture!("a61-se3-fi.xml")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn generation_per_production_type() {
+        let g = parse_generation(fixture!("a75-se3.xml")).unwrap();
+        let mut types: Vec<&str> = g.iter().map(|g| g.psr.as_str()).collect();
+        types.sort_unstable();
+        types.dedup();
+        assert!(types.len() >= 4, "{types:?}");
+        assert!(types.contains(&"B14"), "nuclear in SE3: {types:?}");
+        for psr in types {
+            let points: Vec<Point> = g
+                .iter()
+                .filter(|g| g.psr == psr)
+                .map(|g| Point {
+                    start: g.start,
+                    interval: g.interval.clone(),
+                    value: g.value,
+                })
+                .collect();
+            // A03 series omit repeated values; they are filled in to a full day
+            assert_quarter_hours(&points, 96);
+        }
+        assert!(g.iter().all(|g| !g.consumption && g.value >= 0.0));
+    }
+
+    #[test]
+    fn load_full_day() {
+        let l = parse_load(fixture!("a65-se3.xml")).unwrap();
+        assert_quarter_hours(&l, 96);
+        assert!(l.iter().all(|p| (1000.0..=40_000.0).contains(&p.value)));
+    }
+
+    #[test]
+    fn reservoirs_weekly() {
+        let r = parse_reservoirs(fixture!("a72-se2.xml")).unwrap();
+        assert!((1..=6).contains(&r.len()), "{}", r.len());
+        assert!(r.iter().all(|p| p.interval == "P7D" && p.value > 0.0));
+        for w in r.windows(2) {
+            assert_eq!(w[1].start - w[0].start, 7 * 24 * 3_600_000);
+        }
+    }
+
+    #[test]
+    fn flows_and_exchanges_fill_a03_to_full_day() {
+        for doc in [
+            fixture!("a11-se3-fi.xml"),
+            fixture!("a09-se3-fi.xml"),
+            fixture!("a09-dk1-de-lu.xml"),
+            // one stated point, the same capacity all day
+            fixture!("a61-dk1-de-lu.xml"),
+        ] {
+            let f = parse_flows(doc).unwrap();
+            assert_quarter_hours(&f, 96);
+            assert!(f.iter().all(|p| p.value >= 0.0));
+        }
+    }
+
+    #[test]
+    fn unavailability_zips() {
+        for (zip, kind) in [
+            (
+                &include_bytes!("../tests/fixtures/entsoe/a80-no2.zip")[..],
+                "Generation unavailability",
+            ),
+            (
+                &include_bytes!("../tests/fixtures/entsoe/a77-se3.zip")[..],
+                "Production unavailability",
+            ),
+        ] {
+            let docs = unzip_documents(zip).unwrap();
+            assert!(!docs.is_empty());
+            for doc in &docs {
+                let o = parse_unavailability(doc).unwrap();
+                assert!(!o.is_empty());
+                for o in o {
+                    assert!(!o.mrid.is_empty());
+                    assert_eq!(o.document_type.as_deref(), Some(kind));
+                    assert!(
+                        matches!(
+                            o.business_type.as_deref(),
+                            Some("Planned maintenance" | "Unplanned outage")
+                        ),
+                        "{:?}",
+                        o.business_type
+                    );
+                    assert!(o.start_date.is_some() && o.end_date >= o.start_date);
+                    assert!(o.psr_nominal_power.is_some_and(|p| p > 0.0));
+                    assert!(!o.availability.is_empty());
+                    assert!(o.availability.iter().all(|&(s, e, q)| s < e && q >= 0.0));
+                }
+            }
+        }
+    }
+}
