@@ -171,6 +171,11 @@ Hours without data are left out. Flows are kept at full resolution for 90 days a
 scheduled commercial exchange (A09) from `from` to `to` in MW, `capacity.forward`/`capacity.back` the day-ahead transfer
 capacity (A61) per direction, `null` where the border does not publish one (flow-based regions).
 
+`GET /api/v2/month?area=SE3` (or `country=sv`, `month=YYYY-MM`) – the month's average per zone so far (EUR/MWh), with
+the cheapest and most expensive day, and compared with the previous month, the same days of the previous month, the
+same month last year and the last month with an average as high (`high_since`) or low (`low_since`). See
+`docs/news.md` for the fields.
+
 `GET /api/v2/reservoirs?area=NO2` or `?country=no` – energy stored in hydro reservoirs per ISO week (GWh), for the zones
 that report it to ENTSO-e (A72). The latest week (`year`, `week`, `latest`, `change`) is compared with the same week last
 year (`last_year`) and in the years before (`min`, `median`, `max`); `weeks` has the whole year for a chart. ENTSO-e

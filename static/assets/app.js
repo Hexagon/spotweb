@@ -918,11 +918,23 @@ series:
       p.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(p.dataset.area); } });
     });
     $("#zone-select").addEventListener("change", (e) => select(e.target.value));
-    const layerSel = $("[data-map-layer]", app);
-    if (layerSel) layerSel.addEventListener("change", () => {
-      map.layer = LAYERS.includes(layerSel.value) ? layerSel.value : "price";
+    // Layer buttons on the map: a radio group, arrow keys move between them
+    const layerBtns = $$("[data-map-layer]", app);
+    const pickLayer = (b) => {
+      map.layer = LAYERS.includes(b.dataset.mapLayer) ? b.dataset.mapLayer : "price";
       store.set("sw_map_layer", map.layer);
       mapRender();
+    };
+    layerBtns.forEach((b, i) => {
+      b.addEventListener("click", () => pickLayer(b));
+      b.addEventListener("keydown", (e) => {
+        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const n = layerBtns[(i + d + layerBtns.length) % layerBtns.length];
+        n.focus();
+        pickLayer(n);
+      });
     });
 
     // Tooltip for zones, neighbours and arrows
@@ -1406,8 +1418,13 @@ series:
     $("[data-legend-unit]").textContent = map.layer === "price" ? unit() : layerUnit() || "%";
     $$("[data-legend-price]").forEach((el) => { el.hidden = map.layer !== "price"; });
     $("[data-layer-note]").hidden = map.layer === "price" || map.layer === "balance";
-    const s = $("[data-map-layer]");
-    if (s) s.value = map.layer;
+    $$("[data-map-layer]").forEach((b) => {
+      const on = b.dataset.mapLayer === map.layer;
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    const ln = $("[data-map-layer-name]");
+    if (ln) ln.textContent = t("map.layer_" + map.layer);
   };
   const mapColors = () => {
     mapLegendUi();
@@ -1500,6 +1517,7 @@ series:
     svg.setAttribute("aria-label", `${t("map.net_24h")}: ${t("a11y.average")} ${mw(known.reduce((a, v) => a + v, 0) / known.length)} MW, ${last < 0 ? t("map.net_import") : t("map.net_export")} ${mw(Math.abs(last))} MW`);
   };
 
+  const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const zonePanel = () => {
     const name = map.selected;
     const z = boot.zones[name];
@@ -1507,8 +1525,19 @@ series:
     const panel = $("#zone-panel");
     $("[data-zone-title]", panel).textContent = `${z.name} – ${z.long}`;
     $("[data-zone-sub]", panel).textContent = t("countries." + z.country);
-    $("[data-zone-name]", panel).textContent = z.name;
-    $("[data-zone-link]", panel).href = `/${z.country}/${encodeURIComponent(z.name)}`;
+    $$("[data-zone-name]", panel).forEach((el) => { el.textContent = z.name; });
+    $$("[data-zone-link],[data-zone-link-foot]", panel).forEach((el) => { el.href = `/${z.country}/${encodeURIComponent(z.name)}`; });
+    // This month so far and last month, the averages visitors look for on the zone page
+    const months = $("[data-zone-months]", panel);
+    const known = (v) => v !== null && v !== undefined;
+    months.hidden = !known(z.avg_month) && !known(z.avg_prev_month);
+    const span = (lo, hi) => (known(lo) ? `(${price(lo)} – ${price(hi)})` : "");
+    $("[data-zone-month-name]", panel).textContent = `${cap(t("months." + z.month))} ${t("map.so_far")}:`;
+    $("[data-zone-avg-month]", panel).textContent = `${price(z.avg_month)} ${unit()}`;
+    $("[data-zone-span-month]", panel).textContent = span(z.min_month, z.max_month);
+    $("[data-zone-prev-month-name]", panel).textContent = `${cap(t("months." + z.prev_month))}:`;
+    $("[data-zone-avg-prev-month]", panel).textContent = `${price(z.avg_prev_month)} ${unit()}`;
+    $("[data-zone-span-prev-month]", panel).textContent = span(z.min_prev_month, z.max_prev_month);
     $("[data-zone-now]", panel).textContent = price(zoneNow(name));
     $("[data-zone-avg-today]", panel).textContent = price(z.avg_today);
     $("[data-zone-span-today]", panel).textContent = z.min_today === null ? "" : `${price(z.min_today)} – ${price(z.max_today)}`;

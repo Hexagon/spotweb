@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 29 nov 2026 (2.11.1). Bygget, clippy och de 126 testerna är gröna. Den här versionen bygger på
+Uppdaterad 3 dec 2026 (2.12.0). Bygget, clippy och de 127 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -103,6 +103,10 @@ mobil (58).
 ersätter de senaste 8 veckorna, så de påhittade veckorna försvinner (60). 400-svar från API:t loggas (61, första
 delen). `/sv/se3`, `/SV/SE3`, `/sv/SE3/` och `/elomrade/se3` omdirigeras permanent till `/sv/SE3` (62). Borttagna
 jobb visas inte i statusen (64). Hälsokontrollen väntar på morgondagens priser till 15:00.
+
+**2.12.0:** lagerväljaren på kartan är ikonknappar i kartans hörn, zonpanelen har en tydlig knapp "Mer om
+<område>" överst och visar snittet för månaden hittills och förra månaden. Ny `/api/v2/local/month` för skribenten:
+månadens snitt mot förra månaden, samma dagar förra månaden, samma månad i fjol och högsta/lägsta sedan.
 
 **Senare (2.6–2.11):** 8 nya länder och italienska, polska och portugisiska (#80, 12 språk), växelkursen på en
 andra axel i långtidsdiagrammen (#84, #86), nyhetstjänsten för en extern skribent med `/news`, Atom, sitemap och

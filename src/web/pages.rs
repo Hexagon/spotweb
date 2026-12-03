@@ -611,7 +611,8 @@ pub async fn index(State(st): State<WebState>, uri: Uri, headers: HeaderMap) -> 
     let mut zones = Map::new();
     for c in COUNTRIES {
         for a in c.areas {
-            let mut z = area_overview(&st, c, a, false).await?;
+            // Detailed: this and last month's averages for the panel
+            let mut z = area_overview(&st, c, a, true).await?;
             // Yesterday's average, for the change shown in the panel
             let tz = c.timezone();
             let y = data::day_series(&st.app, c, a.name, add_days(today(&tz), -1))
@@ -1103,7 +1104,8 @@ pub async fn llms(State(st): State<WebState>, headers: HeaderMap) -> Response {
          With `planned=true` the day-ahead scheduled exchange and capacity per border and hour, today and tomorrow.\n\
          - [Hydro reservoirs]({base}/api/v2/reservoirs?country=no): energy stored per ISO week (GWh) \
          compared with the same week of earlier years, per `area` or `country`.\n\
-         - [Status]({base}/api/v2/status): data freshness.\n         - [News]({base}/api/v2/news?lang=en): electricity price news, global or per country \
+         - [Month]({base}/api/v2/month?area=SE3): the month's average per zone so far (EUR/MWh), \
+         compared with the previous month, the same days of it and the same month last year.\n         - [Status]({base}/api/v2/status): data freshness.\n         - [News]({base}/api/v2/news?lang=en): electricity price news, global or per country \
          or zone, only in the languages it was written in. Optional `lang`, `area`, `country`, \
          `day`, `min_importance` (1-3), `before` (ms) and `limit`. Each item has its text in `lang` \
          and the facts it is based on in `data`. \
