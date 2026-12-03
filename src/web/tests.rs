@@ -338,10 +338,17 @@ async fn redirects_static_and_404() {
     assert!(body.contains("<loc>https://example.test/sv/SE1</loc>"));
     assert!(body.contains("<loc>https://example.test/sv</loc>"));
     assert!(!body.contains("<loc>https://example.test/fi</loc>"));
-    // Every language version is listed, the language of the path only once
-    assert!(body.contains("<loc>https://example.test/sv/SE1?lang=en</loc>"));
+    // The start and country pages in every language, the language of the path only once
     assert!(body.contains("<loc>https://example.test/?lang=sv</loc>"));
+    assert!(body.contains("<loc>https://example.test/sv?lang=pt</loc>"));
+    assert!(body.contains("<loc>https://example.test/de/DE-LU?lang=sv</loc>"));
+    assert!(body.contains("<loc>https://example.test/cz/CZ?lang=fi</loc>"));
+    // Zones of a country with several: its languages and English
+    assert!(body.contains("<loc>https://example.test/sv/SE1?lang=en</loc>"));
     assert!(!body.contains("<loc>https://example.test/sv/SE1?lang=sv</loc>"));
+    assert!(!body.contains("<loc>https://example.test/sv/SE1?lang=pt</loc>"));
+    assert!(body.contains("<loc>https://example.test/no/NO1</loc>"));
+    assert!(!body.contains("<loc>https://example.test/no/NO1?lang=sv</loc>"));
     assert!(body.contains("<url><loc>https://example.test/help</loc></url>"));
     let (s, body, _) = get(&app, "/api/v2/status").await;
     assert_eq!(s, StatusCode::OK);
@@ -1557,8 +1564,28 @@ async fn pushed_news_shown() {
     assert!(body.contains("noindex"));
     assert!(body.contains(r#"aria-checked="true""#));
 
+    // A list exists in the languages it has items in; empty, it is not indexed
+    let (_, body, _) = get(&app, "/news/sv?lang=sv").await;
+    assert!(!body.contains("noindex"));
+    assert!(body.contains(r#"hreflang="en""#));
+    assert!(!body.contains(r#"hreflang="fi""#));
+    assert!(body.contains(r#"<link rel="canonical" href="https://example.test/news/sv?lang=sv">"#));
+    let (_, body, _) = get(&app, "/news/sv?lang=fi").await;
+    assert!(body.contains("noindex, follow"));
+    assert!(!body.contains("hreflang"));
+    let (_, body, _) = get(&app, "/news/de?lang=en").await;
+    assert!(body.contains("noindex, follow"), "no items");
+
     let (_, body, _) = get(&app, "/sitemap.xml").await;
-    assert!(body.contains("https://example.test/news/sv?lang=fi"));
+    assert!(body.contains("https://example.test/news/sv?lang=sv"));
+    assert!(!body.contains("https://example.test/news/sv?lang=fi"));
+    assert!(!body.contains("<loc>https://example.test/news/sv</loc>"));
+    assert!(body.contains("https://example.test/news?lang=en"));
+    assert!(!body.contains("https://example.test/news?lang=sv"));
+    assert!(
+        !body.contains("https://example.test/news/de"),
+        "empty list left out"
+    );
     assert!(
         body.contains(&format!("/news/{global}")),
         "indexable item in the sitemap"

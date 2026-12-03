@@ -12,8 +12,8 @@ use serde_json::{json, Map, Value};
 
 use super::{data, detect_lang, query_lang, WebState};
 use crate::countries::{
-    country as find_country, default_currency, default_decimals, lang_from_path, lang_tag, Area,
-    Country, COUNTRIES, LANGUAGES,
+    country as find_country, default_currency, default_decimals, home_languages, lang_from_path,
+    lang_tag, Area, Country, COUNTRIES, LANGUAGES,
 };
 use crate::db::queries::{GenerationRow, LoadRow, OutageRow};
 use crate::price::{process_price, PriceProps};
@@ -1000,15 +1000,30 @@ pub async fn robots(State(st): State<WebState>, headers: HeaderMap) -> Response 
         .into_response()
 }
 
-/// Paths of the translated pages: start page, countries with several zones, every zone
-fn localized_paths() -> Vec<String> {
-    let mut paths = vec!["/".to_string()];
+/// Translated price pages for the sitemap, with the languages to list them in. The start
+/// page and the pages of a whole country (a country page, or the zone of a country with one
+/// zone) in every language: people search for the prices of other countries in their own.
+/// The zones of countries with several zones in the country's languages and English only:
+/// nobody searches for SE3 in Portuguese, and near identical pages without searches are
+/// crawled for nothing. Their other languages stay linked with `hreflang`.
+fn localized_paths() -> Vec<(String, Vec<&'static str>)> {
+    let mut paths = vec![("/".to_string(), LANGUAGES.to_vec())];
     for c in COUNTRIES {
         if c.areas.len() > 1 {
-            paths.push(format!("/{}", c.id));
-        }
-        for a in c.areas {
-            paths.push(format!("/{}/{}", c.id, a.name));
+            paths.push((format!("/{}", c.id), LANGUAGES.to_vec()));
+            let home = home_languages(c.id);
+            let langs: Vec<&str> = LANGUAGES
+                .iter()
+                .copied()
+                .filter(|l| *l == "en" || home.contains(l))
+                .collect();
+            for a in c.areas {
+                paths.push((format!("/{}/{}", c.id, a.name), langs.clone()));
+            }
+        } else {
+            for a in c.areas {
+                paths.push((format!("/{}/{}", c.id, a.name), LANGUAGES.to_vec()));
+            }
         }
     }
     paths
@@ -1017,12 +1032,16 @@ fn localized_paths() -> Vec<String> {
 pub async fn sitemap(State(st): State<WebState>, headers: HeaderMap) -> Response {
     let base = public_base(&st, &headers);
     let day = today(&TimeZone::UTC).to_string();
-    // (url, lastmod). Price pages change every day.
+    // (url, lastmod). Price pages change every day. The plain url is the page in the
+    // language of its path, or the `x-default` for paths without one.
     let mut urls: Vec<(String, Option<String>)> = vec![];
-    for p in localized_paths() {
-        urls.push((format!("{base}{p}"), Some(day.clone())));
-        for l in LANGUAGES {
-            if lang_from_path(&p) != Some(*l) {
+    for (p, langs) in localized_paths() {
+        let path_lang = lang_from_path(&p);
+        if path_lang.is_some_and(|l| langs.contains(&l)) || langs.len() == LANGUAGES.len() {
+            urls.push((format!("{base}{p}"), Some(day.clone())));
+        }
+        for l in langs {
+            if path_lang != Some(l) {
                 urls.push((format!("{base}{p}?lang={l}"), Some(day.clone())));
             }
         }

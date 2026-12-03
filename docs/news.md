@@ -16,7 +16,9 @@ those items are removed by migration 9 when upgrading).
 | start, country and zone pages | a box with the latest global, country or zone items, and the feed in `<head>` |
 
 Every page takes `?lang=` like the rest of the site. Items of importance 2 or more are indexed by search engines; those
-of the last 30 days and the list pages are in `sitemap.xml`. Routine items (importance 1) get `noindex, follow`.
+of the last 30 days are in `sitemap.xml`. Routine items (importance 1) get `noindex, follow`. The list pages are in
+`sitemap.xml` and `hreflang` only in the languages their first page has items in; a list without items in the page
+language gets `noindex, follow`.
 
 ## Pushing news from the server (local news service)
 
