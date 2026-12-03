@@ -252,6 +252,30 @@ async fn list(
     let items = data::news(&st.app, filter(scope, PAGE_SIZE, before))
         .await
         .map_err(internal)?;
+    // The first page exists in the languages it has items in; empty, it is kept out of the index
+    if before.is_none() && !all_langs {
+        let langs = list_languages(&items);
+        if langs.contains(&lang.as_str()) {
+            let site = public_base(st, headers);
+            let here = uri.path().trim_end_matches('/');
+            let href = |l: &str| format!("{site}{here}?lang={l}");
+            let mut alt: Vec<Value> = langs
+                .iter()
+                .map(|l| json!({ "hreflang": lang_tag(l), "href": href(l) }))
+                .collect();
+            if langs.len() == LANGUAGES.len() {
+                alt.push(json!({ "hreflang": "x-default", "href": format!("{site}{here}") }));
+            } else {
+                let default = langs.iter().find(|l| **l == "en").unwrap_or(&langs[0]);
+                alt.push(json!({ "hreflang": "x-default", "href": href(default) }));
+                ctx.insert("canonical".into(), json!(href(&lang)));
+            }
+            ctx.insert("alternates".into(), json!(alt));
+        } else {
+            ctx.remove("alternates");
+            ctx.insert("robots".into(), json!("noindex, follow"));
+        }
+    }
     let fallback = if all_langs {
         news::Fallback::Any
     } else {
@@ -730,15 +754,49 @@ pub async fn api_delete(
     }
 }
 
-/// News urls for the sitemap: the list pages, and the indexable items of the last 30 days,
-/// with the day they last changed and the languages they exist in
+/// Languages a list page shows items in: those of the items on its first page. In the
+/// others it is empty (`noindex`).
+fn list_languages(items: &[NewsRow]) -> Vec<&'static str> {
+    LANGUAGES
+        .iter()
+        .copied()
+        .filter(|l| items.iter().any(|i| news::languages(i).contains(l)))
+        .collect()
+}
+
+/// News urls for the sitemap: the list pages in the languages they have items in, and the
+/// indexable items of the last 30 days, with the day they last changed and their languages
 pub async fn sitemap_urls(
     st: &WebState,
 ) -> anyhow::Result<Vec<(String, Option<String>, Vec<&'static str>)>> {
-    let mut out = vec![("/news".to_string(), None, LANGUAGES.to_vec())];
-    for c in COUNTRIES {
-        out.push((format!("/news/{}", c.id), None, LANGUAGES.to_vec()));
-    }
+    let lists = st
+        .app
+        .db
+        .run(move |c| {
+            let mut out = vec![];
+            let scopes = std::iter::once(Scope::Europe)
+                .chain(COUNTRIES.iter().map(|c| Scope::Country(c.id)));
+            for scope in scopes {
+                let items = crate::db::queries::news_list(c, &filter(scope, PAGE_SIZE, None))?;
+                let langs = list_languages(&items);
+                if langs.is_empty() {
+                    continue;
+                }
+                let path = match scope {
+                    Scope::Country(id) => format!("/news/{id}"),
+                    _ => "/news".to_string(),
+                };
+                let lastmod = items
+                    .iter()
+                    .map(|i| i.updated)
+                    .max()
+                    .map(|u| local_date(&market_tz(), u).to_string());
+                out.push((path, lastmod, langs));
+            }
+            Ok(out)
+        })
+        .await?;
+    let mut out = lists;
     let since = now_ms() - 30 * 24 * crate::timeutil::HOUR_MS;
     let items = st
         .app

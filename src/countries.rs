@@ -436,6 +436,27 @@ pub fn lang_from_path(path: &str) -> Option<&'static str> {
     })
 }
 
+/// Languages of a country among ours, for the sitemap: its zone pages are listed in these
+/// and English. Empty for countries whose language the site is not translated to.
+pub fn home_languages(country: &str) -> &'static [&'static str] {
+    match country {
+        "sv" => &["sv"],
+        "no" => &["no"],
+        "fi" => &["fi", "sv"],
+        "dk" => &["dk"],
+        "de" | "at" => &["de"],
+        "ch" => &["de", "fr", "it"],
+        "be" => &["nl", "fr"],
+        "nl" => &["nl"],
+        "es" => &["es"],
+        "fr" => &["fr"],
+        "it" => &["it"],
+        "pl" => &["pl"],
+        "pt" => &["pt"],
+        _ => &[],
+    }
+}
+
 /// BCP 47 tag for one of our language codes, for `<html lang>` and `hreflang`
 pub fn lang_tag(lang: &str) -> &str {
     match lang {
@@ -507,5 +528,7 @@ mod tests {
         assert_eq!(lang_from_tag("pt-BR"), Some("pt"));
         assert_eq!(lang_from_tag("cs"), None);
         assert_eq!(lang_tag("dk"), "da");
+        assert_eq!(home_languages("ch"), ["de", "fr", "it"]);
+        assert!(home_languages("cz").is_empty());
     }
 }
