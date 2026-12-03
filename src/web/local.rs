@@ -339,6 +339,25 @@ pub fn compare(history: &[DayStat], day: &DayStat) -> Value {
     })
 }
 
+/// Averages of a day's forecasts (without the hours, see `/api/v2/forecast`), `null` when the
+/// zone has none that day
+pub fn forecast_summary(d: &crate::forecast::Day) -> Value {
+    if !d.has_data() {
+        return Value::Null;
+    }
+    json!({
+        "complete": d.complete,
+        "load_mw": d.load,
+        "wind_mw": d.wind,
+        "solar_mw": d.solar,
+        "residual_mw": d.residual,
+        "residual_min": d.residual_min,
+        "residual_max": d.residual_max,
+        "renewable_share_pct": d.renewable_share,
+        "price_correlation": d.price_correlation,
+    })
+}
+
 /// One zone on one day: prices, cheapest and most expensive hour, negative prices and the
 /// comparison with the history. `None` when the zone has no prices that day.
 async fn zone_day(
@@ -375,6 +394,7 @@ async fn zone_day(
             "avg": r3(sign * crate::price::weighted_avg(&w)?),
         }))
     };
+    let forecast = data::forecast_day(app, c, a.name, date).await?;
     let negated: Vec<_> = rows.iter().map(|&(t, p, d)| (t, -p, d)).collect();
     let neg: Vec<_> = rows.iter().filter(|r| r.1 < 0.0).collect();
     Ok(Some(json!({
@@ -395,6 +415,7 @@ async fn zone_day(
             "last": neg.last().map(|r| r.0 + r.2),
         },
         "history": compare(&hist, &day),
+        "forecast": forecast_summary(&forecast),
     })))
 }
 
@@ -705,7 +726,12 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
                 continue;
             }
             let mut days = BTreeMap::new();
+            let mut forecast = serde_json::Map::new();
             for (k, d) in [("today", t), ("tomorrow", add_days(t, 1))] {
+                match data::forecast_day(app, c, a.name, d).await {
+                    Ok(f) => forecast.insert(k.into(), forecast_summary(&f)),
+                    Err(e) => return failed(e),
+                };
                 let (from, to) = day_range(&tz, d);
                 let rows = match data::spot_selected(
                     app,
@@ -785,6 +811,7 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
                     "by_neighbour": flows_now,
                 },
                 "reservoir": reservoir,
+                "forecast": forecast,
             }));
         }
     }

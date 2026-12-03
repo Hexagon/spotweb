@@ -310,6 +310,18 @@
       "above_median": "Mer vann i magasinene enn normalt for uken",
       "below_median": "Mindre vann i magasinene enn normalt for uken",
       "note": "Energi lagret i vannmagasinene ved slutten av uken, ifølge ENTSO-e. Fyllingsgrad i prosent publiseres ikke der, så andelen gjelder den høyeste verdien som er lagret. Mindre vann enn normalt gir som regel høyere strømpriser i Norden."
+    },
+    "forecast": {
+      "title_tomorrow": "Prognose for i morgen",
+      "title_today": "Prognose for i dag",
+      "load": "Forbruk",
+      "wind": "Vind",
+      "solar": "Sol",
+      "residual": "Residuallast",
+      "vs_today": "mot i dag",
+      "share": "av forbruket ventes dekket av vind og sol.",
+      "follows": "Prisen følger residuallasten: dyrest når det blåser lite og forbruket er høyt.",
+      "note": "Prognoser for forbruk, vind- og solkraft fra ENTSO-e, snitt per time. Residuallasten er forbruket minus vind og sol, det vannkraft, kjernekraft, fossil kraft og import må dekke. Høy residuallast gir som regel høyere priser."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Disse endepunktene viser bare tilstanden nå og lover ingenting om fremtidig oppetid. Trenger du garantert tilgjengelighet, kjør din egen instans; <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">kildekoden</a> er åpen.",
       "ep_reservoirs": "Energi lagret i vannmagasinene (GWh) per ISO-uke, for prisområder og land som rapporterer det til ENTSO-e (Norge, Sverige, Finland med flere). Siste uke sammenlignes med samme uke i fjor og med laveste, median og høyeste verdi for uken tidligere år. <code>weeks</code> har hele året for et diagram.",
       "p_reservoirs_scope": "en av dem kreves: prisområde (<code>area=NO2</code>) eller land (<code>country=no</code>, summen av landets prisområder).",
-      "p_flows_planned": "valgfri. Dagens og morgendagens plan fra day-ahead-markedet per grense og time: <code>scheduled</code> er planlagt nettoflyt (MW) fra <code>from</code> til <code>to</code>, <code>capacity</code> overføringskapasiteten i hver retning (<code>null</code> der grensen ikke publiserer noen)."
+      "p_flows_planned": "valgfri. Dagens og morgendagens plan fra day-ahead-markedet per grense og time: <code>scheduled</code> er planlagt nettoflyt (MW) fra <code>from</code> til <code>to</code>, <code>capacity</code> overføringskapasiteten i hver retning (<code>null</code> der grensen ikke publiserer noen).",
+      "ep_forecast": "Prognoser for forbruk (A65) og vind- og solkraft (A69) per time fra ENTSO-e, i MW, med residuallasten (forbruk minus vind og sol) og spotprisen (EUR/MWh). Prognosene for i morgen publiseres før auksjonen (forbruk) og rundt kl. 18 (vind og sol). Dagens snitt, andelen vind og sol (<code>renewable_share</code>, %) og korrelasjonen mellom residuallast og pris (<code>price_correlation</code>) er med.",
+      "p_forecast_area": "prisområde, f.eks. <code>NO1</code>.",
+      "p_forecast_date": "valgfritt, <code>YYYY-MM-DD</code> (prisområdets lokale dag, senest i morgen). Uten dato: i dag og i morgen, de dagene som har prognoser."
     },
     "hass": {
       "page_title": "Home Assistant - sensor for spotpris på strøm",

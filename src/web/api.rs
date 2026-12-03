@@ -793,6 +793,52 @@ pub async fn reservoirs(
     }
 }
 
+/// `GET /api/v2/forecast?area=SE3[&date=YYYY-MM-DD]`: day-ahead forecasts of load, wind and
+/// solar per hour (MW), the residual load (load minus wind and solar) and the price (EUR/MWh).
+/// Without a date, today and tomorrow (local days of the zone), the days that have forecasts.
+pub async fn forecast(
+    State(st): State<WebState>,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = query_map(pairs);
+    let Some((c, a)) = param(&q, "area").and_then(|a| find_area(&a.to_uppercase())) else {
+        return bad_request("Missing/invalid parameters");
+    };
+    let t = today(&c.timezone());
+    let dates = match param(&q, "date") {
+        None => vec![t, add_days(t, 1)],
+        Some(d) => match d.parse::<jiff::civil::Date>() {
+            Ok(d) if d <= add_days(t, 1) => vec![d],
+            _ => return bad_request("Invalid date, YYYY-MM-DD up to tomorrow"),
+        },
+    };
+    let mut days = vec![];
+    for d in dates {
+        match data::forecast_day(&st.app, c, a.name, d).await {
+            Ok(day) if day.has_data() => days.push(day),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "forecast query failed");
+                return api_error("Query failed");
+            }
+        }
+    }
+    json_response(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "source": SOURCE,
+            "license": "CC-BY-4.0",
+            "area": a.name,
+            "timezone": c.timezone().iana_name(),
+            "unit": { "power": "MW", "price": "EUR/MWh" },
+            "interval": "PT60M",
+            "data": days,
+        }),
+        900,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

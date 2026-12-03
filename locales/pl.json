@@ -310,6 +310,18 @@
       "above_median": "Więcej wody w zbiornikach niż zwykle o tej porze roku",
       "below_median": "Mniej wody w zbiornikach niż zwykle o tej porze roku",
       "note": "Energia zgromadzona w zbiornikach na koniec tygodnia według ENTSO-e. Stopień napełnienia nie jest tam publikowany, więc udział odnosi się do najwyższej zarejestrowanej wartości. Mniej wody niż zwykle oznacza zwykle wyższe ceny prądu w krajach nordyckich."
+    },
+    "forecast": {
+      "title_tomorrow": "Prognoza na jutro",
+      "title_today": "Prognoza na dziś",
+      "load": "Zużycie",
+      "wind": "Wiatr",
+      "solar": "Słońce",
+      "residual": "Obciążenie rezydualne",
+      "vs_today": "wobec dziś",
+      "share": "zużycia ma pokryć energia z wiatru i słońca.",
+      "follows": "Cena podąża za obciążeniem rezydualnym: najwyższa przy słabym wietrze i dużym zużyciu.",
+      "note": "Prognozy zużycia oraz produkcji z wiatru i słońca według ENTSO-e, średnie godzinowe. Obciążenie rezydualne to zużycie minus wiatr i słońce, czyli to, co muszą pokryć elektrownie wodne, jądrowe, kopalne i import. Wysokie obciążenie rezydualne zwykle oznacza wyższe ceny."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Te endpointy pokazują tylko bieżący stan i nie obiecują niczego co do przyszłej dostępności. Jeśli potrzebujesz gwarantowanej dostępności, uruchom własną instancję; <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">kod źródłowy</a> jest otwarty.",
       "ep_reservoirs": "Energia zgromadzona w zbiornikach wodnych (GWh) według tygodnia ISO, dla obszarów cenowych i krajów, które raportują ją do ENTSO-e (Szwecja, Norwegia, Finlandia i inne). Ostatni tydzień jest porównywany z tym samym tygodniem rok temu oraz z najniższą, medianą i najwyższą wartością tego tygodnia we wcześniejszych latach. <code>weeks</code> zawiera cały rok do wykresu.",
       "p_reservoirs_scope": "jedno z nich jest wymagane: obszar cenowy (<code>area=NO2</code>) lub kraj (<code>country=no</code>, suma obszarów kraju).",
-      "p_flows_planned": "opcjonalnie. Plan day-ahead na dziś i jutro według granicy i godziny: <code>scheduled</code> to planowany przepływ netto (MW) z <code>from</code> do <code>to</code>, <code>capacity</code> to zdolność przesyłowa w każdym kierunku (<code>null</code>, gdy granica jej nie publikuje)."
+      "p_flows_planned": "opcjonalnie. Plan day-ahead na dziś i jutro według granicy i godziny: <code>scheduled</code> to planowany przepływ netto (MW) z <code>from</code> do <code>to</code>, <code>capacity</code> to zdolność przesyłowa w każdym kierunku (<code>null</code>, gdy granica jej nie publikuje).",
+      "ep_forecast": "Godzinowe prognozy zużycia (A65) oraz produkcji z wiatru i słońca (A69) według ENTSO-e, w MW, z obciążeniem rezydualnym (zużycie minus wiatr i słońce) i ceną spot (EUR/MWh). Prognozy na jutro publikowane są przed aukcją (zużycie) i około 18:00 CET (wiatr i słońce). Zawiera średnie z dnia, udział wiatru i słońca (<code>renewable_share</code>, %) oraz korelację między obciążeniem rezydualnym a ceną (<code>price_correlation</code>).",
+      "p_forecast_area": "obszar cenowy, np. <code>PL</code>.",
+      "p_forecast_date": "opcjonalnie, <code>YYYY-MM-DD</code> (lokalny dzień obszaru, najpóźniej jutro). Bez daty: dziś i jutro, dni z prognozami."
     },
     "hass": {
       "page_title": "Home Assistant - czujnik ceny spot energii elektrycznej",

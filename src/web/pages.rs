@@ -514,6 +514,45 @@ async fn flows_ctx(
     Ok((json!(&*current), json!(&*series)))
 }
 
+/// Day-ahead forecast of an area page: tomorrow once its residual load is known, else today.
+/// For tomorrow, the change of the residual load from today (%) is added as `vs_today`.
+async fn forecast_ctx(
+    st: &WebState,
+    c: &Country,
+    a: &'static Area,
+    ctx: &mut Map<String, Value>,
+    boot: &mut Map<String, Value>,
+) -> Result<(), Response> {
+    let t = today(&c.timezone());
+    let today_f = data::forecast_day(&st.app, c, a.name, t)
+        .await
+        .map_err(internal)?;
+    let tomorrow_f = data::forecast_day(&st.app, c, a.name, add_days(t, 1))
+        .await
+        .map_err(internal)?;
+    // Tomorrow once its residual load is known (wind and solar come around 18:00, hours after the
+    // load forecast); until then today, unless today has no residual load either
+    let tomorrow_ready =
+        tomorrow_f.has_data() && (tomorrow_f.residual.is_some() || today_f.residual.is_none());
+    let (when, day) = if tomorrow_ready {
+        ("tomorrow", &tomorrow_f)
+    } else if today_f.has_data() {
+        ("today", &today_f)
+    } else {
+        return Ok(());
+    };
+    let vs_today = match (when, day.residual, today_f.residual) {
+        ("tomorrow", Some(r), Some(base)) if base.abs() >= 1.0 => {
+            Some(((r - base) / base.abs() * 1000.0).round() / 10.0)
+        }
+        _ => None,
+    };
+    let v = json!({ "when": when, "vs_today": vs_today, "day": day });
+    ctx.insert("forecast".into(), v.clone());
+    boot.insert("forecast".into(), v);
+    Ok(())
+}
+
 /// Reservoir filling for an area or country page, when the zone reports it
 async fn reservoir_ctx(
     st: &WebState,
@@ -889,6 +928,7 @@ pub async fn area(
     let (flows, area_flows) = flows_ctx(&st, c, data::FlowScope::Area(a.name)).await?;
     boot.insert("flows".into(), flows);
     boot.insert("area_flows".into(), area_flows);
+    forecast_ctx(&st, c, a, &mut ctx, &mut boot).await?;
     reservoir_ctx(&st, data::FlowScope::Area(a.name), &mut ctx, &mut boot).await?;
     super::news::latest(&st, &lang, super::news::Scope::Area(a.name), 4, &mut ctx).await?;
     render(&st, "area.html", finish(ctx, boot))
@@ -1104,6 +1144,9 @@ pub async fn llms(State(st): State<WebState>, headers: HeaderMap) -> Response {
          With `planned=true` the day-ahead scheduled exchange and capacity per border and hour, today and tomorrow.\n\
          - [Hydro reservoirs]({base}/api/v2/reservoirs?country=no): energy stored per ISO week (GWh) \
          compared with the same week of earlier years, per `area` or `country`.\n\
+         - [Forecast]({base}/api/v2/forecast?area=SE3): day-ahead forecasts of load, wind and solar per \
+         hour (MW) for today and tomorrow, the residual load (load minus wind and solar) and the price \
+         (EUR/MWh); optional `date`.\n\
          - [Month]({base}/api/v2/month?area=SE3): the month's average per zone so far (EUR/MWh), \
          compared with the previous month, the same days of it and the same month last year.\n         - [Status]({base}/api/v2/status): data freshness.\n         - [News]({base}/api/v2/news?lang=en): electricity price news, global or per country \
          or zone, only in the languages it was written in. Optional `lang`, `area`, `country`, \

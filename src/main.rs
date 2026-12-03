@@ -7,6 +7,7 @@ mod ecb;
 mod emissions;
 mod entsoe;
 mod flows;
+mod forecast;
 mod health;
 mod i18n;
 mod jobs;

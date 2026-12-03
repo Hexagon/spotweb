@@ -235,6 +235,37 @@
   </section>
 </div>
 
+<div class="grid grid-ha" id="forecast">
+  <section class="pad prose">
+    <h2><code>/api/v2/forecast</code></h2>
+    <p>{{ html("ep_forecast") }}</p>
+    <ul>
+      <li><strong>area</strong> &ndash; {{ html("p_forecast_area") }}</li>
+      <li><strong>date</strong> &ndash; {{ html("p_forecast_date") }}</li>
+    </ul>
+  </section>
+  <section class="card code-card">
+    <header class="card-head"><h2>{{ h("example") }}</h2></header>
+    <pre><code>GET {{ base_url }}/api/v2/forecast?area=SE3
+
+{
+  "status": "ok", "area": "SE3", "timezone": "Europe/Stockholm",
+  "unit": { "power": "MW", "price": "EUR/MWh" }, "interval": "PT60M",
+  "data": [
+    { "day": "2026-12-05", "complete": true,
+      "load": 11059.0, "wind": 3300.0, "solar": 126.0, "residual": 7634.0,
+      "residual_min": { "start": 1796497200000, "value": 4120.0 },
+      "residual_max": { "start": 1796454000000, "value": 11786.0 },
+      "renewable_share": 31.0, "price_correlation": 0.92,
+      "hours": [
+        { "start": 1796425200000, "load": 9810.0, "wind": 5572.0,
+          "solar": 0.0, "residual": 4238.0, "price": 48.25 }
+      ] }
+  ]
+}</code></pre>
+  </section>
+</div>
+
 <section id="status" class="pad prose">
   <h2>{{ h("monitoring_title") }}</h2>
   <ul>

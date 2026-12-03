@@ -495,6 +495,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v2/status", get(api::status))
         .route("/api/v2/flows", get(api::flows))
         .route("/api/v2/reservoirs", get(api::reservoirs))
+        .route("/api/v2/forecast", get(api::forecast))
         .route("/api/v2/month", get(local::month_public))
         .route("/healthz", get(api::healthz))
         .route("/healthz/data", get(api::healthz_data))

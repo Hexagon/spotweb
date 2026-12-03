@@ -97,7 +97,7 @@ are listed. Each item has `id`, `area`, `country`, `day`, `published`, `updated`
 
 Everything a writer needs is in the public API, which it can read locally (`http://127.0.0.1:6000`):
 `/api/v2/spot` (history, any grouping and currency), `/api/v2/hass` (yesterday, today, tomorrow per kWh),
-`/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/month`, `/api/v2/status` (data freshness) and `/api/v2/news`
+`/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/forecast` (forecasts per hour), `/api/v2/month`, `/api/v2/status` (data freshness) and `/api/v2/news`
 (what has already been written, with its facts).
 
 The local news service also has a closed API under `/api/v2/local/` with views of the same data that are easier to
@@ -139,7 +139,16 @@ Outages stored before 2.10 have no zone and publication time; they get them the 
 The state of every zone right now: `price_now`, `today` and `tomorrow` (`avg`, `min`, `max`, `complete`),
 `neighbours` (zones with a border, also outside spotweb), `generation` (`total_mw`, `load_mw`, `net_mw`, `by_type_mw`
 per production type, renewable and fossil free share and carbon intensity in `derived`), `flows_mw` (net export per
-neighbour, positive is export) and `reservoir` (latest week, `vs_median_pct`, `stale`).
+neighbour, positive is export), `reservoir` (latest week, `vs_median_pct`, `stale`) and `forecast` with `today` and
+`tomorrow` (see below).
+
+`forecast` (also in every zone of `/api/v2/local/day`, for that day) summarises the day-ahead forecasts, `null` when
+the zone has none for the day: `complete` (the load forecast covers every hour), `load_mw`, `wind_mw`, `solar_mw` and
+`residual_mw` (averages of the day; residual load is load minus wind and solar), `residual_min` and `residual_max`
+(`start`, `value`), `renewable_share_pct` (wind and solar as a share of the load) and `price_correlation` (between
+residual load and price per hour; near 1 when the price follows the residual load, `null` without prices). The load
+forecast for tomorrow is usually there from about 10:30, wind and solar from about 18:30 (CET). The hours are in
+`/api/v2/forecast?area=SE3`.
 
 #### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
 

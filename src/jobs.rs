@@ -30,10 +30,11 @@ pub enum Job {
     Flows,
     Reservoirs,
     Schedules,
+    Forecasts,
 }
 
 impl Job {
-    pub const ALL: [Job; 8] = [
+    pub const ALL: [Job; 9] = [
         Job::Currency,
         Job::Prices,
         Job::Load,
@@ -42,6 +43,7 @@ impl Job {
         Job::Outages,
         Job::Reservoirs,
         Job::Schedules,
+        Job::Forecasts,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -54,6 +56,7 @@ impl Job {
             Job::Flows => "flows",
             Job::Reservoirs => "reservoirs",
             Job::Schedules => "schedules",
+            Job::Forecasts => "forecasts",
         }
     }
 
@@ -82,6 +85,9 @@ impl Job {
         const RESERVOIRS: &[Schedule] = &[at(&[10], &[35])];
         // After the day-ahead auction (results from about 12:45), and again for late publications
         const SCHEDULES: &[Schedule] = &[at(&[13, 15], &[10])];
+        // The load forecast is published before the auction (by about 10:00), wind and solar
+        // around 18:00; only what is missing is asked for again
+        const FORECASTS: &[Schedule] = &[at(&[10, 18, 20], &[20])];
         match self {
             Job::Prices => PRICES,
             Job::Currency => CURRENCY,
@@ -91,6 +97,7 @@ impl Job {
             Job::Flows => FLOWS,
             Job::Reservoirs => RESERVOIRS,
             Job::Schedules => SCHEDULES,
+            Job::Forecasts => FORECASTS,
         }
     }
 
@@ -119,6 +126,7 @@ impl Job {
             Job::Flows => &["flow"],
             Job::Reservoirs => &["reservoir"],
             Job::Schedules => &["plan"],
+            Job::Forecasts => &["forecast"],
         }
     }
 }
@@ -332,6 +340,7 @@ async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outco
         Job::Flows => update_flows(app, scheduled).await,
         Job::Reservoirs => update_reservoirs(app).await,
         Job::Schedules => update_schedules(app).await,
+        Job::Forecasts => update_forecasts(app).await,
     }
 }
 
@@ -1090,6 +1099,75 @@ async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
 
 /// Planned values are kept this long, for looking back at how a day was planned
 const PLAN_KEEP_DAYS: i64 = 90;
+
+/// Day-ahead forecasts for today and tomorrow (local time of the zone): load (A65) and wind and
+/// solar (A69), a request each. A forecast stored up to the end of tomorrow is not asked for again;
+/// zones without one answer "no data" on every run.
+async fn update_forecasts(app: &App) -> anyhow::Result<Outcome> {
+    use crate::forecast::{psr_kind, LOAD, RENEWABLE};
+    let results = for_each_area(Job::Forecasts, |country, area| {
+        let app = app.clone();
+        async move {
+            let tz = country.timezone();
+            let t = today(&tz);
+            let start = local_midnight(&tz, t).timestamp();
+            let end = local_midnight(&tz, add_days(t, 2)).timestamp();
+            let done_from = end.as_millisecond() - HOUR_MS;
+            let name = area.name;
+            let (load_until, renewable_until) = app
+                .db
+                .run(move |c| {
+                    Ok((
+                        queries::max_forecast_period(c, name, &[LOAD])?,
+                        queries::max_forecast_period(c, name, &RENEWABLE)?,
+                    ))
+                })
+                .await?;
+            let mut rows: Vec<(&'static str, i64, String, f64)> = vec![];
+            if load_until.is_none_or(|l| l < done_from) {
+                let points = request(name, "load forecast", || {
+                    app.entsoe.load_forecast(area.eic, start, end)
+                })
+                .await?;
+                rows.extend(
+                    points
+                        .into_iter()
+                        .map(|p| (LOAD, p.start, p.interval, p.value)),
+                );
+            }
+            if renewable_until.is_none_or(|l| l < done_from) {
+                let points = request(name, "wind and solar forecast", || {
+                    app.entsoe.wind_solar_forecast(area.eic, start, end)
+                })
+                .await?;
+                rows.extend(
+                    points
+                        .into_iter()
+                        .filter_map(|p| Some((psr_kind(&p.psr)?, p.start, p.interval, p.value))),
+                );
+            }
+            let n = app
+                .db
+                .run(move |c| Ok(queries::upsert_forecast(c, name, &rows)?))
+                .await?;
+            Ok(Rows(n, "forecast"))
+        }
+    })
+    .await;
+    let mut outcome = summarize(&results, |r| r.0, "forecast")?;
+    let before = Timestamp::now().as_millisecond() - PLAN_KEEP_DAYS * 24 * HOUR_MS;
+    let pruned = app
+        .db
+        .run(move |c| Ok(queries::prune_forecast(c, before)?))
+        .await?;
+    if pruned > 0 {
+        outcome
+            .message
+            .push_str(&format!(", removed {pruned} old rows"));
+        outcome.changed = true;
+    }
+    Ok(outcome)
+}
 
 /// Day-ahead scheduled exchanges (A09) and transfer capacity (A61) for every direction of every
 /// border, today and tomorrow (Stockholm time). A kind and direction that is stored up to the end

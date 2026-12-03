@@ -1337,6 +1337,104 @@ async fn reservoirs_api_and_card() {
 }
 
 #[tokio::test]
+async fn forecast_api_and_card() {
+    let app = test_app();
+    // No forecasts: no card, an empty list
+    let (_, page, _) = get(&app, "/sv/SE1").await;
+    assert!(!page.contains(r#"data-chart="forecast""#));
+    let (s, body, _) = get(&app, "/api/v2/forecast?area=SE1").await;
+    assert_eq!(s, StatusCode::OK);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["data"].as_array().unwrap().len(), 0);
+
+    // Tomorrow: load 1000-1230 MW, onshore wind 400 MW, solar 0 (prices rise during the day)
+    let tz = crate::timeutil::stockholm();
+    let tomorrow = crate::timeutil::add_days(today(&tz), 1);
+    let (start, end) = day_range(&tz, tomorrow);
+    let mut rows = vec![];
+    let mut t = start;
+    let mut i = 0.0;
+    while t <= end {
+        rows.push(("load", t, "PT60M".to_string(), 1000.0 + 10.0 * i));
+        rows.push(("wind_onshore", t, "PT60M".to_string(), 400.0));
+        rows.push(("solar", t, "PT60M".to_string(), 0.0));
+        t += 3_600_000;
+        i += 1.0;
+    }
+    queries::upsert_forecast(&mut app.db.conn().unwrap(), "SE1", &rows).unwrap();
+    // As after the forecast job
+    app.cache.invalidate("forecast");
+
+    let (s, body, _) = get(&app, "/api/v2/forecast?area=se1").await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["area"], "SE1");
+    let d = &v["data"][0];
+    assert_eq!(d["day"], tomorrow.to_string());
+    assert_eq!(d["complete"], true);
+    assert_eq!(d["hours"][0]["residual"], 600.0);
+    assert_eq!(d["hours"][0]["start"], start);
+    assert!(d["hours"][0]["price"].is_number());
+    assert_eq!(d["wind"], 400.0);
+    // Residual load and price both rise through the day
+    assert_eq!(d["price_correlation"], 1.0);
+    let (_, body, _) = get(&app, &format!("/api/v2/forecast?area=SE1&date={tomorrow}")).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["data"][0]["day"], tomorrow.to_string());
+    let (s, _, _) = get(&app, "/api/v2/forecast?area=SE1&date=2099-01-01").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = get(&app, "/api/v2/forecast?area=XX").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Only tomorrow's load is known, but today has a residual load: the card shows today
+    let today_start = day_range(&tz, today(&tz)).0;
+    let rows: Vec<_> = (0..24)
+        .flat_map(|h| {
+            let t = today_start + h * 3_600_000;
+            [
+                ("load", t, "PT60M".to_string(), 900.0),
+                ("wind_onshore", t, "PT60M".to_string(), 100.0),
+            ]
+        })
+        .collect();
+    queries::upsert_forecast(&mut app.db.conn().unwrap(), "SE1", &rows).unwrap();
+    app.db
+        .conn()
+        .unwrap()
+        .execute(
+            "DELETE FROM forecast WHERE kind <> 'load' AND period >= ?1",
+            [start],
+        )
+        .unwrap();
+    app.cache.invalidate("forecast");
+    let (_, page, _) = get(&app, "/sv/SE1").await;
+    assert!(
+        page.contains("Prognos för idag"),
+        "today until tomorrow's wind and solar"
+    );
+    let wind: Vec<_> = (0..24)
+        .map(|h| {
+            (
+                "wind_onshore",
+                start + h * 3_600_000,
+                "PT60M".to_string(),
+                400.0,
+            )
+        })
+        .collect();
+    queries::upsert_forecast(&mut app.db.conn().unwrap(), "SE1", &wind).unwrap();
+    app.cache.invalidate("forecast");
+
+    // The card shows tomorrow
+    let (_, page, _) = get(&app, "/sv/SE1").await;
+    assert!(page.contains(r#"data-chart="forecast""#));
+    assert!(page.contains("Prognos för imorgon"), "card title");
+    assert!(page.contains("Priset följer residuallasten"));
+    let (_, page, _) = get(&app, "/sv/SE2").await;
+    assert!(!page.contains(r#"data-chart="forecast""#));
+}
+
+#[tokio::test]
 async fn planned_flows_api() {
     use crate::db::queries::PlanKind;
     let app = test_app();
@@ -1784,6 +1882,7 @@ async fn local_api_is_closed_and_answers() {
     assert_eq!(z["area"], "SE1");
     assert!(z["price_now"].is_number());
     assert_eq!(z["today"]["complete"], true);
+    assert!(z["forecast"]["tomorrow"].is_null());
     assert!(z["neighbours"]
         .as_array()
         .unwrap()

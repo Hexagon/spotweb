@@ -1388,6 +1388,76 @@ pub fn reservoir_rows(c: &Connection, areas: &[&str]) -> rusqlite::Result<Vec<(S
 }
 
 // ---------------------------------------------------------------------------
+// Day-ahead forecasts
+// ---------------------------------------------------------------------------
+
+/// Start of the latest stored interval of an area among `kinds`
+pub fn max_forecast_period(
+    c: &Connection,
+    area: &str,
+    kinds: &[&str],
+) -> rusqlite::Result<Option<i64>> {
+    let mut st =
+        c.prepare_cached("SELECT MAX(period) FROM forecast WHERE area = ?1 AND kind = ?2")?;
+    let mut max: Option<i64> = None;
+    for k in kinds {
+        let m: Option<i64> = st.query_row(params![area, k], |r| r.get(0))?;
+        max = max.max(m);
+    }
+    Ok(max)
+}
+
+/// `(kind, period, interval, MW)`. Returns the number of rows inserted or changed.
+pub fn upsert_forecast(
+    c: &mut Connection,
+    area: &str,
+    rows: &[(&str, i64, String, f64)],
+) -> rusqlite::Result<usize> {
+    let tx = c.transaction()?;
+    let mut changed = 0;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO forecast (area, kind, period, interval, value) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (area, kind, period, interval) DO UPDATE SET value = excluded.value
+             WHERE value IS NOT excluded.value",
+        )?;
+        for (kind, period, interval, value) in rows {
+            changed += st.execute(params![area, kind, period, interval, value])?;
+        }
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// Remove forecasts that start before `before`. Returns the number of rows removed.
+pub fn prune_forecast(c: &Connection, before: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM forecast WHERE period < ?1", params![before])
+}
+
+/// `(kind, period, interval ms, MW)` of an area in `[from, to)`
+pub fn forecast_rows(
+    c: &Connection,
+    area: &str,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<(String, i64, i64, f64)>> {
+    let mut st = c.prepare_cached(
+        "SELECT kind, period, interval, value FROM forecast
+         WHERE area = ?1 AND period >= ?2 AND period < ?3 ORDER BY period",
+    )?;
+    let rows = st.query_map(params![area, from, to], |r| {
+        let iv: String = r.get(2)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            crate::timeutil::interval_ms(&iv),
+            r.get(3)?,
+        ))
+    })?;
+    rows.collect()
+}
+
+// ---------------------------------------------------------------------------
 // News
 // ---------------------------------------------------------------------------
 

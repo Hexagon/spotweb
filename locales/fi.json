@@ -310,6 +310,18 @@
       "above_median": "Varastoissa on enemmän vettä kuin viikolla tavallisesti",
       "below_median": "Varastoissa on vähemmän vettä kuin viikolla tavallisesti",
       "note": "Vesivarastoihin varastoitu energia viikon lopussa ENTSO-e:n mukaan. Täyttöastetta prosentteina ei julkaista siellä, joten osuus on suhteessa korkeimpaan tallennettuun arvoon. Tavallista vähemmän vettä nostaa yleensä sähkön hintaa Pohjoismaissa."
+    },
+    "forecast": {
+      "title_tomorrow": "Ennuste huomiselle",
+      "title_today": "Ennuste tälle päivälle",
+      "load": "Kulutus",
+      "wind": "Tuuli",
+      "solar": "Aurinko",
+      "residual": "Jäännöskuorma",
+      "vs_today": "tänään verrattuna",
+      "share": "kulutuksesta katetaan ennusteen mukaan tuuli- ja aurinkovoimalla.",
+      "follows": "Hinta seuraa jäännöskuormaa: kallein, kun tuulee vähän ja kulutus on suurta.",
+      "note": "ENTSO-e:n ennusteet kulutukselle sekä tuuli- ja aurinkovoimalle, tuntikeskiarvot. Jäännöskuorma on kulutus miinus tuuli- ja aurinkovoima, eli se osuus, joka katetaan vesi-, ydin- ja fossiilisella voimalla sekä tuonnilla. Suuri jäännöskuorma nostaa yleensä hintoja."
     }
   },
   "pages": {
@@ -442,7 +454,10 @@
       "selfhost": "Nämä kutsut kertovat vain nykytilan eivätkä lupaa mitään tulevasta käytettävyydestä. Jos tarvitset taatun saatavuuden, aja omaa instanssia; <a href=\"https://github.com/Hexagon/spotweb\" rel=\"noopener\">lähdekoodi</a> on avoin.",
       "ep_reservoirs": "Vesivarastoihin varastoitu energia (GWh) ISO-viikoittain niille hinta-alueille ja maille, jotka raportoivat sen ENTSO-e:lle (Suomi, Ruotsi, Norja ym.). Viimeisintä viikkoa verrataan samaan viikkoon viime vuonna sekä viikon pienimpään, mediaani- ja suurimpaan arvoon aiempina vuosina. <code>weeks</code> sisältää koko vuoden kaaviota varten.",
       "p_reservoirs_scope": "toinen vaaditaan: hinta-alue (<code>area=NO2</code>) tai maa (<code>country=no</code>, maan hinta-alueiden summa).",
-      "p_flows_planned": "valinnainen. Tämän päivän ja huomisen day-ahead-suunnitelma rajoittain ja tunneittain: <code>scheduled</code> on suunniteltu nettosiirto (MW) alueelta <code>from</code> alueelle <code>to</code>, <code>capacity</code> siirtokapasiteetti kumpaankin suuntaan (<code>null</code>, jos rajalta ei julkaista sitä)."
+      "p_flows_planned": "valinnainen. Tämän päivän ja huomisen day-ahead-suunnitelma rajoittain ja tunneittain: <code>scheduled</code> on suunniteltu nettosiirto (MW) alueelta <code>from</code> alueelle <code>to</code>, <code>capacity</code> siirtokapasiteetti kumpaankin suuntaan (<code>null</code>, jos rajalta ei julkaista sitä).",
+      "ep_forecast": "ENTSO-e:n tuntikohtaiset ennusteet kulutukselle (A65) sekä tuuli- ja aurinkovoimalle (A69) megawatteina, jäännöskuorma (kulutus miinus tuuli ja aurinko) ja spot-hinta (EUR/MWh). Huomisen ennusteet julkaistaan ennen huutokauppaa (kulutus) ja noin klo 18 CET (tuuli ja aurinko). Mukana ovat päivän keskiarvot, tuulen ja auringon osuus (<code>renewable_share</code>, %) sekä jäännöskuorman ja hinnan korrelaatio (<code>price_correlation</code>).",
+      "p_forecast_area": "tarjousalue, esim. <code>FI</code>.",
+      "p_forecast_date": "valinnainen, <code>YYYY-MM-DD</code> (alueen paikallinen päivä, enintään huominen). Ilman päivää: tänään ja huomenna, ne päivät joille on ennusteita."
     },
     "hass": {
       "page_title": "Home Assistant - sähkön spot-hinnan sensori",
