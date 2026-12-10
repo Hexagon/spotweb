@@ -167,6 +167,16 @@
       "started_planned_maintenance": "ist von einer geplanten Wartung betroffen, Beginn ",
       "done": ", voraussichtliches Ende "
     },
+    "nuclear": {
+      "title": "Kernkraft in ",
+      "of": "von",
+      "available": "verfügbar",
+      "out": "außer Betrieb",
+      "production": "Erzeugung jetzt",
+      "until": "bis",
+      "all_running": "Derzeit ist kein Reaktor außer Betrieb.",
+      "note": "Installierte Leistung und Ausfälle laut ENTSO-E. Was außer Betrieb ist, wird aus den Ausfallmeldungen berechnet, auch Reaktoren mit reduzierter Leistung."
+    },
     "longtermchart": {
       "title": "Strompreis pro Monat - ",
       "countryDescriptionPart1": "Die Tabelle unten zeigt den Durchschnittspreis für jede Gebotszone in",

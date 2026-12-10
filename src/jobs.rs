@@ -30,10 +30,11 @@ pub enum Job {
     Flows,
     Reservoirs,
     Schedules,
+    Installed,
 }
 
 impl Job {
-    pub const ALL: [Job; 8] = [
+    pub const ALL: [Job; 9] = [
         Job::Currency,
         Job::Prices,
         Job::Load,
@@ -42,6 +43,7 @@ impl Job {
         Job::Outages,
         Job::Reservoirs,
         Job::Schedules,
+        Job::Installed,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -54,6 +56,7 @@ impl Job {
             Job::Flows => "flows",
             Job::Reservoirs => "reservoirs",
             Job::Schedules => "schedules",
+            Job::Installed => "installed",
         }
     }
 
@@ -82,6 +85,8 @@ impl Job {
         const RESERVOIRS: &[Schedule] = &[at(&[10], &[35])];
         // After the day-ahead auction (results from about 12:45), and again for late publications
         const SCHEDULES: &[Schedule] = &[at(&[13, 15], &[10])];
+        // Yearly data: a request per zone only while this year is missing, and on Mondays
+        const INSTALLED: &[Schedule] = &[at(&[4], &[40])];
         match self {
             Job::Prices => PRICES,
             Job::Currency => CURRENCY,
@@ -91,6 +96,7 @@ impl Job {
             Job::Flows => FLOWS,
             Job::Reservoirs => RESERVOIRS,
             Job::Schedules => SCHEDULES,
+            Job::Installed => INSTALLED,
         }
     }
 
@@ -119,6 +125,7 @@ impl Job {
             Job::Flows => &["flow"],
             Job::Reservoirs => &["reservoir"],
             Job::Schedules => &["plan"],
+            Job::Installed => &["installed"],
         }
     }
 }
@@ -332,6 +339,7 @@ async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outco
         Job::Flows => update_flows(app, scheduled).await,
         Job::Reservoirs => update_reservoirs(app).await,
         Job::Schedules => update_schedules(app).await,
+        Job::Installed => update_installed(app).await,
     }
 }
 
@@ -1066,6 +1074,47 @@ async fn update_reservoirs(app: &App) -> anyhow::Result<Outcome> {
     })
     .await;
     summarize(&results, |r| r.0, "reservoir")
+}
+
+/// Installed capacity per production type (A68) for this year, or last year while this year
+/// is not published (early in the year). A zone with this year stored is asked again only on
+/// Mondays, for corrections; zones that do not report it cost a request or two a day.
+async fn update_installed(app: &App) -> anyhow::Result<Outcome> {
+    let today = Timestamp::now().to_zoned(stockholm()).date();
+    let monday = today.weekday() == jiff::civil::Weekday::Monday;
+    let year = today.year();
+    let results = for_each_area(Job::Installed, move |_country, area| {
+        let app = app.clone();
+        async move {
+            let name = area.name;
+            let stored = app
+                .db
+                .run(move |c| Ok(queries::installed_years(c, name)?))
+                .await?;
+            let mut n = 0;
+            for y in [year, year - 1] {
+                if stored.contains(&(y as i64)) && !(monday && y == year) {
+                    // This year stored (and not Monday), or last year already there as fallback
+                    break;
+                }
+                let rows = request(name, "installed", || {
+                    app.entsoe.installed_capacity(area.eic, y)
+                })
+                .await?;
+                if rows.is_empty() {
+                    continue;
+                }
+                n += app
+                    .db
+                    .run(move |c| Ok(queries::upsert_installed(c, name, y as i64, &rows)?))
+                    .await?;
+                break;
+            }
+            Ok(Rows(n, "installed"))
+        }
+    })
+    .await;
+    summarize(&results, |r| r.0, "installed")
 }
 
 /// Planned values are kept this long, for looking back at how a day was planned

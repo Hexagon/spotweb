@@ -167,6 +167,16 @@
       "started_planned_maintenance": "påvirkes af en planlagt vedligeholdelse, der starter ",
       "done": " og forventes at være færdig "
     },
+    "nuclear": {
+      "title": "Atomkraft i ",
+      "of": "af",
+      "available": "tilgængelig",
+      "out": "ude af drift",
+      "production": "Produktion nu",
+      "until": "til",
+      "all_running": "Ingen reaktor er ude af drift lige nu.",
+      "note": "Installeret effekt og udfald fra ENTSO-E. Det, der er ude af drift, tælles fra udfaldsmeddelelserne, også reaktorer der kører med reduceret effekt."
+    },
     "longtermchart": {
       "title": "Elpris pr. måned - ",
       "countryDescriptionPart1": "Tabellen nedenfor viser gennemsnitsprisen for hvert elområde i ",

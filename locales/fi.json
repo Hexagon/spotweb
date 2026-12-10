@@ -167,6 +167,16 @@
       "started_planned_maintenance": "– suunniteltu huolto, alkaa ",
       "done": " ja arvioidaan päättyvän "
     },
+    "nuclear": {
+      "title": "Ydinvoima: ",
+      "of": "/",
+      "available": "käytettävissä",
+      "out": "poissa käytöstä",
+      "production": "Tuotanto nyt",
+      "until": "asti",
+      "all_running": "Yksikään reaktori ei ole nyt poissa käytöstä.",
+      "note": "Asennettu kapasiteetti ja käyttökeskeytykset ENTSO-E:n mukaan. Poissa oleva teho lasketaan keskeytysilmoituksista, myös alennetulla teholla käyvät reaktorit."
+    },
     "longtermchart": {
       "title": "Sähkön hinta kuukausittain - ",
       "countryDescriptionPart1": "Alla olevassa taulukossa esitetään keskihinta jokaiselle sähköalueelle, maa:",

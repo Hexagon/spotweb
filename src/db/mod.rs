@@ -216,6 +216,20 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     CREATE INDEX border_plan_period ON border_plan (kind, period);
     "#,
     ),
+    (
+        8,
+        "installed capacity per production type",
+        // ENTSO-e A68: installed generation capacity per bidding zone, production type and year (MW)
+        r#"
+    CREATE TABLE installed (
+        area  TEXT    NOT NULL,
+        year  INTEGER NOT NULL,
+        psr   TEXT    NOT NULL,
+        value REAL    NOT NULL,
+        PRIMARY KEY (area, year, psr)
+    ) WITHOUT ROWID;
+    "#,
+    ),
 ];
 
 /// See [`Db::optimize`]

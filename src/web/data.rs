@@ -519,6 +519,35 @@ pub async fn outages(
         .await
 }
 
+/// Installed capacity of one production type in a country (MW), latest year per zone
+pub async fn installed_capacity(
+    app: &App,
+    country: &'static str,
+    psr: &'static str,
+) -> anyhow::Result<Arc<Option<f64>>> {
+    let db = app.db.clone();
+    let year = jiff::Timestamp::now()
+        .to_zoned(crate::timeutil::stockholm())
+        .year() as i64;
+    let areas: Vec<&'static str> = COUNTRIES
+        .iter()
+        .filter(|c| c.id == country)
+        .flat_map(|c| c.areas)
+        .map(|a| a.name)
+        .collect();
+    app.cache
+        .get_or_load(
+            "installed",
+            format!("{country}:{psr}"),
+            Duration::from_secs(6 * 3600),
+            || async move {
+                db.run(move |c| Ok(queries::installed_capacity(c, &areas, psr, year)?))
+                    .await
+            },
+        )
+        .await
+}
+
 /// Net flow per border at the latest stored time (last 12 hours)
 pub async fn current_flows(app: &App) -> anyhow::Result<Arc<crate::flows::Flows>> {
     let now = now_ms();

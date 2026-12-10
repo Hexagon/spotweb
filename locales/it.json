@@ -167,6 +167,16 @@
       "started_planned_maintenance": "è interessato da una manutenzione pianificata che inizia ",
       "done": " e dovrebbe terminare "
     },
+    "nuclear": {
+      "title": "Nucleare in ",
+      "of": "su",
+      "available": "disponibili",
+      "out": "fuori servizio",
+      "production": "Produzione attuale",
+      "until": "fino al",
+      "all_running": "Nessun reattore è fuori servizio al momento.",
+      "note": "Capacità installata e indisponibilità secondo ENTSO-E. La parte fuori servizio è calcolata dagli avvisi di indisponibilità, inclusi i reattori a potenza ridotta."
+    },
     "longtermchart": {
       "title": "Prezzo dell'elettricità per mese - ",
       "countryDescriptionPart1": "La tabella qui sotto mostra il prezzo medio di ogni zona di mercato in",

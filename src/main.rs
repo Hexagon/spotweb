@@ -10,6 +10,7 @@ mod flows;
 mod health;
 mod i18n;
 mod jobs;
+mod nuclear;
 mod price;
 mod reservoir;
 mod timeutil;

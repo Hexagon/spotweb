@@ -167,6 +167,16 @@
       "started_planned_maintenance": "påvirkes av et planlagt vedlikehold som starter ",
       "done": " og forventes å være ferdig "
     },
+    "nuclear": {
+      "title": "Kjernekraft i ",
+      "of": "av",
+      "available": "tilgjengelig",
+      "out": "ute av drift",
+      "production": "Produksjon nå",
+      "until": "til",
+      "all_running": "Ingen reaktor er ute av drift akkurat nå.",
+      "note": "Installert effekt og utfall fra ENTSO-E. Det som er ute av drift telles fra utfallsmeldingene, også reaktorer som går med redusert effekt."
+    },
     "longtermchart": {
       "title": "Strømpris per måned - ",
       "countryDescriptionPart1": "Tabellen nedenfor viser gjennomsnittsprisen for hvert prisområde i",

@@ -167,6 +167,16 @@
       "started_planned_maintenance": "påverkas av ett planerat underhåll som startar ",
       "done": " och beräknas vara klart "
     },
+    "nuclear": {
+      "title": "Kärnkraft i ",
+      "of": "av",
+      "available": "tillgänglig",
+      "out": "ur drift",
+      "production": "Produktion nu",
+      "until": "till",
+      "all_running": "Ingen reaktor är ur drift just nu.",
+      "note": "Installerad effekt och avbrott enligt ENTSO-e. Det som är ur drift räknas från avbrottsmeddelandena, även reaktorer som går med lägre effekt."
+    },
     "longtermchart": {
       "title": "Elpris per månad - ",
       "countryDescriptionPart1": "I tabellen nedan presenteras genomsnittspriset för varje elområde i",

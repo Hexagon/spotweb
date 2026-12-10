@@ -258,7 +258,13 @@ avbrott (A77/A80). Ordningen nedan är förslaget till ordning för PR:erna. Pun
     **Härledda mått utan nya anrop:** andel förnybart och fossilfritt per område, och uppskattad CO₂-intensitet (g/kWh)
     med fasta emissionsfaktorer per `psr_group`. Visa tydligt att det gäller produktionen i området, inte förbrukningen
     med import. Det blir ett kartlager: pris, förnybart, CO₂ eller nettobalans (val i kartans huvud).
-54. **Installerad effekt (A68, årligen) och kärnkraft tillgänglig.** Med installerad effekt kan utnyttjandet visas (t.ex.
+54. ✅ Klart: jobbet `installed` (04:40) hämtar installerad effekt per kraftslag (A68) till tabellen `installed`
+    (migration 8), för i år eller i fjol tills årets är publicerat. Kortet "Kärnkraft i …" på lands- och
+    områdessidorna visar tillgänglig av installerad effekt, produktionen nu och vilka reaktorer som är ur drift
+    (från avbrotten; per enhet räknas det största avbrottet, och A77/A80 läggs inte ihop). Följ upp: att A68 och
+    avbrottens namn ser ut som väntat för SE, FI och övriga länder med kärnkraft. Utnyttjande för vind och sol
+    ("vind 3,1 av 16 GW") återstår. Ursprunglig beskrivning:
+    **Installerad effekt (A68, årligen) och kärnkraft tillgänglig.** Med installerad effekt kan utnyttjandet visas (t.ex.
     "vind 3,1 av 16 GW"). Avbrotten som redan hämtas räcker för en sammanfattning: "Kärnkraft: 5,9 av 7,0 GW
     tillgänglig, Forsmark 3 i revision".
 
@@ -269,7 +275,8 @@ avbrott (A77/A80). Ordningen nedan är förslaget till ordning för PR:erna. Pun
     för avbrotten (punkt 28).
 56. **Obalanspriser (A85) och reglerkraft**, för den som vill fördjupa sig. Nischat, men lätt att lägga till som eget
     kort när jobbinfrastrukturen ändå byggs ut för punkt 50.
-57. **Spara kartan som bild**, för delning (PNG från SVG:n i klienten, med teckenförklaring och tidpunkt).
+57. ✅ Klart: kameraknappen i kartans huvud gör en PNG med rubrik, tid och teckenförklaring (delningsmenyn på
+    telefoner, annars nedladdning). Ursprunglig beskrivning: **Spara kartan som bild**, för delning (PNG från SVG:n i klienten, med teckenförklaring och tidpunkt).
 58. ✅ **Kompaktare huvud på mobil.** Under 800 px ligger Home Assistant, Tabell, Hjälp och Inställningar i en meny (⋯),
     så att toppraden blir en rad även på områdessidorna (kortare knappar, områdena rullar i sidled om de inte får plats).
     Kartans rubrik blir kortare ("Elpris just nu") och delar rad med Norden/Europa. Menyerna stängs vid klick utanför

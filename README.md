@@ -38,7 +38,7 @@ spotweb back-fills prices since 2021, which takes a while (ENTSO-e is queried po
 | -------------------------------- | ------------------------------------------------------------------------ |
 | `spotweb serve`                  | Web server + scheduler (default). `--no-scheduler` for a read-only node. |
 | `spotweb import-v1 [db/main.db]` | Import history from a 1.x database. Safe to run repeatedly.              |
-| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules` once. |
+| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules`, `installed` once. |
 | `spotweb repair-prices [AREA…]`  | Refetch months with incomplete days in stored history. `--from DATE`.    |
 | `spotweb backup <file>`          | Consistent online copy, safe while running. `*.zst` is zstd-compressed.  |
 
@@ -86,6 +86,7 @@ Same timing as 1.x, in `SPOTWEB_SCHEDULE_TZ` (DST changes are handled):
 | `outages`    | 08:05                                                             |
 | `schedules`  | 13:10 and 15:10, day-ahead scheduled exchanges and capacity for both directions of every border, today and tomorrow (skips what is complete) |
 | `reservoirs` | 10:35, the last eight weeks per zone (one request each); the first time a zone has data, its history since 2015 a year per request |
+| `installed`  | 04:40, installed capacity per production type (A68) for this year, or last year until this year is published; a zone with this year stored is asked again only on Mondays |
 
 Runs only fetch what can have changed:
 

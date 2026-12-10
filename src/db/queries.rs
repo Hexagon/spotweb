@@ -682,6 +682,8 @@ pub struct OutageRow {
     pub psr_type: Option<String>,
     pub reason_code: Option<String>,
     pub reason_text: Option<String>,
+    /// `Production unavailability` (A77) or `Generation unavailability` (A80)
+    pub document_type: Option<String>,
     /// Available capacity right now, if reported
     pub available: Option<f64>,
 }
@@ -702,12 +704,14 @@ fn outage_from_row(r: &rusqlite::Row) -> rusqlite::Result<OutageRow> {
         psr_type: r.get(9)?,
         reason_code: r.get(10)?,
         reason_text: r.get(11)?,
-        available: r.get(12)?,
+        document_type: r.get(12)?,
+        available: r.get(13)?,
     })
 }
 
 const OUTAGE_COLUMNS: &str = "o.start_date, o.end_date, o.resource_name, o.business_type, o.location, o.country,
-    o.psr_name, o.psr_nominal_power, o.psr_nominal_power_unit, o.psr_type, o.reason_code, o.reason_text";
+    o.psr_name, o.psr_nominal_power, o.psr_nominal_power_unit, o.psr_type, o.reason_code, o.reason_text,
+    o.document_type";
 
 /// Hides outages whose document ENTSO-e has cancelled (A09) or withdrawn (A13)
 const OUTAGE_ACTIVE: &str = "COALESCE(o.doc_status, '') NOT IN ('A09', 'A13')";
@@ -1271,6 +1275,65 @@ pub fn reservoir_rows(c: &Connection, areas: &[&str]) -> rusqlite::Result<Vec<(S
     }
     out.sort_by_key(|r| r.1);
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Installed capacity
+// ---------------------------------------------------------------------------
+
+/// Years with installed capacity stored for an area
+pub fn installed_years(c: &Connection, area: &str) -> rusqlite::Result<Vec<i64>> {
+    let mut st =
+        c.prepare_cached("SELECT DISTINCT year FROM installed WHERE area = ?1 ORDER BY year")?;
+    let rows = st.query_map(params![area], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// `(psr, MW)` for one area and year. Returns the number of rows inserted or changed.
+pub fn upsert_installed(
+    c: &mut Connection,
+    area: &str,
+    year: i64,
+    rows: &[(String, f64)],
+) -> rusqlite::Result<usize> {
+    let tx = c.transaction()?;
+    let mut changed = 0;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO installed (area, year, psr, value) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (area, year, psr) DO UPDATE SET value = excluded.value
+             WHERE value IS NOT excluded.value",
+        )?;
+        for (psr, value) in rows {
+            changed += st.execute(params![area, year, psr, value])?;
+        }
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// Installed capacity of one production type summed over `areas`, each area with its latest
+/// year up to `year`. `None` when no area has a value.
+pub fn installed_capacity(
+    c: &Connection,
+    areas: &[&str],
+    psr: &str,
+    year: i64,
+) -> rusqlite::Result<Option<f64>> {
+    let mut st = c.prepare_cached(
+        "SELECT value FROM installed WHERE area = ?1 AND psr = ?2 AND year <= ?3
+         ORDER BY year DESC LIMIT 1",
+    )?;
+    let mut sum = None;
+    for a in areas {
+        if let Some(v) = st
+            .query_row(params![a, psr, year], |r| r.get::<_, f64>(0))
+            .optional()?
+        {
+            *sum.get_or_insert(0.0) += v;
+        }
+    }
+    Ok(sum)
 }
 
 #[cfg(test)]
