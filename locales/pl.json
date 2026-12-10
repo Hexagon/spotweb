@@ -188,6 +188,7 @@
     "map": {
       "title": "Ceny prądu i przepływy energii teraz",
       "title_short": "Ceny teraz",
+      "save_image": "Zapisz mapę jako obraz",
       "hint": "Kliknij obszar cenowy, aby zobaczyć więcej",
       "view_nordic": "Kraje nordyckie",
       "view_europe": "Europa",

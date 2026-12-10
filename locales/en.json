@@ -188,6 +188,7 @@
     "map": {
       "title": "Electricity prices and power flows right now",
       "title_short": "Prices now",
+      "save_image": "Save the map as an image",
       "hint": "Click a bidding zone for more information",
       "view_nordic": "Nordics",
       "view_europe": "Europe",

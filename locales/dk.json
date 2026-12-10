@@ -188,6 +188,7 @@
     "map": {
       "title": "Elpris og elflow lige nu",
       "title_short": "Elpris lige nu",
+      "save_image": "Gem kortet som billede",
       "hint": "Klik på et prisområde for mere information",
       "view_nordic": "Norden",
       "view_europe": "Europa",

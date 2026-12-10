@@ -356,6 +356,10 @@ body.currency-eur .hide-eur { display: none; }
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 420px); gap: var(--gap); align-items: start; margin-bottom: 6px; }
 .map-layout > .card { margin-bottom: 0; }
 .map-head { align-items: flex-start; }
+.map-head-tools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.map-head-tools .icon-btn { padding: 6px; color: var(--muted); }
+.map-head-tools .icon-btn:hover { color: var(--text); }
+.map-head-tools .icon-btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .map-title { font-size: 1.15rem; font-weight: 600; margin: 0; }
 .map-hint { margin: 2px 0 0; }
 .map-title-short { display: none; }
