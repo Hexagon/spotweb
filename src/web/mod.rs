@@ -151,6 +151,14 @@ fn template_env(app: &App) -> Environment<'static> {
             .unwrap_or_else(|| "en".into());
         v.map(|v| format_int(v, &lang)).unwrap_or_default()
     });
+    // MW -> "7,1" GW in the page language
+    env.add_function("gw", |state: &TplState, v: Option<f64>| -> String {
+        let lang = state
+            .lookup("lang")
+            .map(|l| l.to_string())
+            .unwrap_or_else(|| "en".into());
+        v.map(|v| format_gw(v, &lang)).unwrap_or_else(|| "-".into())
+    });
     // GWh -> "12,3" TWh in the page language; `signed` adds a + to positive values
     env.add_function(
         "twh",
@@ -164,6 +172,16 @@ fn template_env(app: &App) -> Environment<'static> {
         },
     );
     env
+}
+
+/// MW as GW with one decimal, the decimal sign of the language
+pub fn format_gw(mw: f64, lang: &str) -> String {
+    let s = format!("{:.1}", mw / 1000.0);
+    if lang == "en" {
+        s
+    } else {
+        s.replace('.', ",")
+    }
 }
 
 /// GWh as TWh with two decimals (one from 10 TWh), the decimal sign of the language

@@ -168,6 +168,16 @@
       "started_planned_maintenance": "est affecté par une maintenance planifiée qui commence ",
       "done": " et devrait se terminer "
     },
+    "nuclear": {
+      "title": "Nucléaire en ",
+      "of": "sur",
+      "available": "disponibles",
+      "out": "hors service",
+      "production": "Production actuelle",
+      "until": "jusqu'au",
+      "all_running": "Aucun réacteur n'est hors service actuellement.",
+      "note": "Capacité installée et indisponibilités selon ENTSO-E. La part hors service est calculée à partir des avis d'indisponibilité, y compris les réacteurs à puissance réduite."
+    },
     "longtermchart": {
       "title": "Prix de l'électricité par mois - ",
       "countryDescriptionPart1": "Le tableau ci-dessous montre le prix moyen pour chaque zone de prix –",

@@ -168,6 +168,16 @@
       "started_planned_maintenance": "jest objęta planowaną konserwacją, która rozpoczyna się ",
       "done": " i według szacunków zakończy się "
     },
+    "nuclear": {
+      "title": "Energetyka jądrowa: ",
+      "of": "z",
+      "available": "dostępne",
+      "out": "wyłączone",
+      "production": "Produkcja teraz",
+      "until": "do",
+      "all_running": "Żaden reaktor nie jest teraz wyłączony.",
+      "note": "Moc zainstalowana i niedostępności według ENTSO-E. Moc wyłączona jest liczona z komunikatów o niedostępności, także dla reaktorów pracujących z obniżoną mocą."
+    },
     "longtermchart": {
       "title": "Cena prądu według miesiąca - ",
       "countryDescriptionPart1": "Poniższa tabela pokazuje średnią cenę dla każdego obszaru cenowego w kraju:",

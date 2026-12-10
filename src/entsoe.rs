@@ -663,6 +663,41 @@ impl Client {
         Ok(out)
     }
 
+    /// Installed generation capacity per production type for one year (A68, MW): `(psr, MW)`.
+    /// Published once a year; zones that do not report it answer "no data" (an empty list).
+    pub async fn installed_capacity(
+        &self,
+        eic: &str,
+        year: i16,
+    ) -> anyhow::Result<Vec<(String, f64)>> {
+        let start = jiff::civil::date(year, 1, 1)
+            .to_zoned_datetime(TimeZone::UTC)?
+            .timestamp();
+        let end = jiff::civil::date(year + 1, 1, 1)
+            .to_zoned_datetime(TimeZone::UTC)?
+            .timestamp();
+        let mut p = vec![
+            ("documentType", "A68".to_string()),
+            ("processType", "A33".to_string()),
+            ("in_Domain", eic.to_string()),
+        ];
+        p.extend(Self::range(start, end));
+        let mut out: Vec<(String, f64)> = vec![];
+        for doc in self.query(&p).await? {
+            // Same document layout as actual generation, one point per production type
+            for g in parse_generation(&doc)? {
+                if g.consumption || g.psr.is_empty() {
+                    continue;
+                }
+                match out.iter_mut().find(|(psr, _)| *psr == g.psr) {
+                    Some(e) => e.1 = g.value,
+                    None => out.push((g.psr, g.value)),
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Day-ahead scheduled commercial exchange from `out_eic` into `in_eic` (A09, MW), the flow
     /// the market planned. Published right after the day-ahead auction for the next day.
     pub async fn scheduled_exchanges(

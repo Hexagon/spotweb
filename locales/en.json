@@ -168,6 +168,16 @@
       "started_planned_maintenance": "is affected by a planned maintenance that starts ",
       "done": " and is estimated to be completed "
     },
+    "nuclear": {
+      "title": "Nuclear power in ",
+      "of": "of",
+      "available": "available",
+      "out": "out of service",
+      "production": "Generation now",
+      "until": "until",
+      "all_running": "No reactor is out of service right now.",
+      "note": "Installed capacity and outages from ENTSO-E. What is out of service is counted from the outage notices, including reactors running at reduced power."
+    },
     "longtermchart": {
       "title": "Electricity price per month - ",
       "countryDescriptionPart1": "The table below presents the average price for each electricity area in",

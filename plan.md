@@ -25,16 +25,14 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P2 – Ny data från ENTSO-e
 
-54. **Installerad effekt (A68, årligen) och tillgänglig kärnkraft.** Med installerad effekt kan utnyttjandet visas
-    ("vind 3,1 av 16 GW"). Avbrotten som redan hämtas räcker för en sammanfattning: "Kärnkraft: 5,9 av 7,0 GW
-    tillgänglig, Forsmark 3 i revision". Bör också finnas i den lokala API:n för skribenten.
+54. **Kärnkraften i den lokala API:n och utnyttjande för vind och sol.** Kortet för tillgänglig kärnkraft finns sedan
+    2.14.0 (se Klart). Kvar: samma sammanfattning i `/api/v2/local/` för skribenten, och utnyttjandet för vind och sol
+    ("vind 3,1 av 16 GW") med den installerade effekten som redan sparas.
 
 ### P3
 
 56. **Obalanspriser (A85) och reglerkraft**, för den som vill fördjupa sig. Nischat, men enkelt att lägga till som
     ett eget kort och ett eget jobb, på samma sätt som prognoserna (punkt 50).
-57. **Spara kartan som bild** för delning: PNG från SVG:n i klienten, med teckenförklaring och tidpunkt. Kan senare
-    återanvändas som delningsbild för nyheter.
 63. **Manuellt val av tema** (ljust/mörkt/system) i inställningarna. I dag följs bara `prefers-color-scheme`
     (punkt 22).
 
@@ -62,6 +60,8 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 - **Prognoser (50):** kontrollera efter första dygnet vilka områden som svarar på A65 och A69 med processType A01,
   och att vind och sol finns för imorgon efter 18:20-körningen. Kortet och residuallasten bygger på riktiga svar,
   som inte har kunnat testas härifrån (punkt 11).
+- **Kärnkraft (54):** kontrollera efter första körningen av `installed` (04:40) att A68 svarar för SE, FI och de
+  andra länderna med kärnkraft, och att reaktorernas namn i avbrotten ser rimliga ut i kortet.
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -117,3 +117,8 @@ AI-märkning av nyheter, ny favicon och og:image (#93) och engelsk reserv i nyhe
 A09, A61, kvittens utan data och zip:ar med A80/A77. Testerna ligger i `fixture_tests` i `src/entsoe.rs`, och hur de
 uppdateras står i `docs/testing.md`. A61 för SE3→FI svarar "no matching data" (flödesbaserad gräns), och A61 för
 DK1→DE-LU har en enda punkt som fylls ut till hela dygnet.
+
+**2.14.0 – kärnkraft (punkt 54, första delen):** nytt jobb `installed` (04:40) hämtar installerad effekt per kraftslag
+(A68) till tabellen `installed`, för i år eller i fjol tills årets är publicerat. Kortet "Kärnkraft i …" på lands- och
+områdessidorna visar tillgänglig av installerad effekt, produktionen nu och vilka reaktorer som är ur drift (per
+enhet räknas det största avbrottet, och A77/A80 läggs inte ihop).
