@@ -190,6 +190,7 @@
     "map": {
       "title": "Precio de la electricidad y flujos ahora",
       "title_short": "Precio ahora",
+      "save_image": "Guardar el mapa como imagen",
       "hint": "Haz clic en una zona de oferta para más información",
       "view_nordic": "Países nórdicos",
       "view_europe": "Europa",

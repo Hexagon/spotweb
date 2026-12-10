@@ -1737,6 +1737,151 @@ series:
     window.addEventListener("resize", () => close(false));
   };
 
+  // --------------------------------------------------------------- map image
+  // The map as a PNG, with title, time and legend: shared as a file where the browser can
+  // (phones), downloaded otherwise. The SVG is drawn with its computed styles inlined, so the
+  // image looks like the page, in the current theme, view and zoom.
+  const mapImageUi = () => {
+    const btn = $("[data-map-image]");
+    if (!btn || !window.HTMLCanvasElement) return;
+    const STYLE_PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-linejoin",
+      "stroke-linecap", "opacity", "display", "visibility", "paint-order", "font-family", "font-size", "font-weight",
+      "letter-spacing", "font-variant-numeric", "text-anchor", "dominant-baseline", "stop-color", "stop-opacity", "vector-effect"];
+    const cssVar = (el, name, d) => getComputedStyle(el).getPropertyValue(name).trim() || d;
+
+    const svgImage = (w, h) => {
+      const src = map.svg;
+      const copy = src.cloneNode(true);
+      const from = [src, ...src.querySelectorAll("*")];
+      const to = [copy, ...copy.querySelectorAll("*")];
+      const drop = [];
+      from.forEach((el, i) => {
+        // Moving dashes and invisible hit areas are for the page only
+        if (el.classList.contains("flow-dash") || el.classList.contains("flow-hit")) { drop.push(to[i]); return; }
+        const cs = getComputedStyle(el);
+        to[i].setAttribute("style", STYLE_PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";"));
+        to[i].removeAttribute("class");
+      });
+      drop.forEach((el) => el.remove());
+      copy.setAttribute("width", String(w));
+      copy.setAttribute("height", String(h));
+      copy.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      const xml = new XMLSerializer().serializeToString(copy);
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("map image"));
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      });
+    };
+
+    const render = async () => {
+      if (!map.svg) throw new Error("no map");
+      const card = btn.closest(".card") || document.body;
+      const vb = map.svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+      const W = 1200;
+      const mapH = Math.round(Math.min(1500, (W * vb[3]) / vb[2]));
+      const HEAD = 76, FOOT = 64, S = 2;
+      const H = HEAD + mapH + FOOT;
+      const canvas = document.createElement("canvas");
+      canvas.width = W * S;
+      canvas.height = H * S;
+      const g = canvas.getContext("2d");
+      g.scale(S, S);
+      const bg = getComputedStyle(card).backgroundColor;
+      const ink = cssVar(card, "--text", "#222");
+      const muted = cssVar(card, "--muted", "#777");
+      const font = getComputedStyle(document.body).fontFamily;
+      g.fillStyle = bg && bg !== "rgba(0, 0, 0, 0)" ? bg : cssVar(document.body, "--bg", "#fff");
+      g.fillRect(0, 0, W, H);
+
+      // Title, and the time the map shows
+      const t0 = map.time === null || map.time === undefined ? Date.now() : map.time;
+      const title = map.layer === "price" ? t("map.title_short") : t("map.layer_" + map.layer);
+      g.textBaseline = "alphabetic";
+      g.fillStyle = ink;
+      g.font = `600 28px ${font}`;
+      g.fillText(title, 24, 42);
+      g.fillStyle = muted;
+      g.font = `400 17px ${font}`;
+      const when = `${dayFmt.format(new Date(t0))} ${hhmm(t0)}`;
+      const measured = map.layer === "price" ? "" : ($("[data-flows-updated]") || {}).textContent || "";
+      g.fillText(measured ? `${when} · ${measured}` : when, 24, 66);
+      g.textAlign = "right";
+      g.fillText(location.host, W - 24, 42);
+      g.textAlign = "left";
+
+      g.drawImage(await svgImage(W, mapH), 0, HEAD, W, mapH);
+
+      // Legend: the ramp as on the page, with its ends and range
+      const y = HEAD + mapH + FOOT / 2;
+      const txt = (sel) => { const el = $(sel); return el && !el.hidden ? el.textContent.trim() : ""; };
+      let x = 24;
+      g.font = `400 16px ${font}`;
+      g.textBaseline = "middle";
+      const put = (s, color = muted) => { if (!s) return; g.fillStyle = color; g.fillText(s, x, y); x += g.measureText(s).width + 10; };
+      put(txt("[data-legend-lo]"));
+      const ramp = $(".legend-ramp");
+      const colors = ramp ? (ramp.style.background.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi) || []) : [];
+      if (colors.length) {
+        const grad = g.createLinearGradient(x, 0, x + 180, 0);
+        colors.forEach((c, i) => grad.addColorStop(colors.length > 1 ? i / (colors.length - 1) : 0, c));
+        g.fillStyle = grad;
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x, y - 7, 180, 14, 7); else g.rect(x, y - 7, 180, 14);
+        g.fill();
+        x += 190;
+      }
+      put(txt("[data-legend-hi]"));
+      x += 6;
+      const range = [txt("[data-legend-min]"), txt("[data-legend-max]")];
+      if (range[0] && range[0] !== "-") put(`${range[0]} – ${range[1]} ${txt("[data-legend-unit]")}`, ink);
+      if (map.layer === "price") put(txt("[data-legend-price]"));
+      if (txt("[data-legend-negative]")) {
+        g.fillStyle = cssVar(map.svg, "--map-negative", "#3b82c4");
+        g.fillRect(x, y - 7, 14, 14);
+        x += 20;
+        put(txt("[data-legend-negative]"));
+      }
+      put(txt("[data-legend-equal]"));
+      return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png"));
+    };
+
+    const fileName = () => {
+      const d = new Date(map.time === null || map.time === undefined ? Date.now() : map.time);
+      const p = (n) => String(n).padStart(2, "0");
+      return `spotweb-${map.layer}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.png`;
+    };
+    let busy = false;
+    btn.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      btn.setAttribute("aria-busy", "true");
+      try {
+        const blob = await render();
+        const name = fileName();
+        const file = typeof File === "function" ? new File([blob], name, { type: "image/png" }) : null;
+        const touch = window.matchMedia("(pointer: coarse)").matches;
+        if (touch && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: document.title, url: location.origin + "/" }).catch(() => {});
+        } else {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = name;
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        busy = false;
+        btn.removeAttribute("aria-busy");
+      }
+    });
+  };
+
   // ------------------------------------------------------------ settings UI
   const settingsUi = () => {
     const drawer = $("#settings");
@@ -1890,6 +2035,7 @@ series:
 
   settingsUi();
   safe(shareUi);
+  safe(mapImageUi);
   safe(custom);
   rerender();
 
