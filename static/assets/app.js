@@ -1914,9 +1914,10 @@ series:
     const nativeShare = async (s, blob) => {
       const file = typeof File === "function" ? new File([blob], fileName(), { type: "image/png" }) : null;
       const url = s.link("native");
-      // Some apps drop `url` when a file is shared, so the link is in the text as well
+      // With a file the link goes only in the text: some apps drop `url` when a file is shared,
+      // and others (WhatsApp on Android) append it to the text, which would show it twice
       const text = `${shareApi.message(s)}\n${url}`;
-      if (file && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: s.title, text, url });
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: s.title, text });
       else await navigator.share({ title: s.title, text: shareApi.message(s), url });
     };
     let busy = false;

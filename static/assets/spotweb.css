@@ -370,10 +370,14 @@ body.currency-eur .hide-eur { display: none; }
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 420px); gap: var(--gap); align-items: start; margin-bottom: 6px; }
 .map-layout > .card { margin-bottom: 0; }
 .map-head { align-items: flex-start; }
-.map-head-tools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.map-head-tools .icon-btn { padding: 6px; color: var(--muted); }
-.map-head-tools .icon-btn:hover { color: var(--text); }
-.map-head-tools .icon-btn[aria-busy="true"] { opacity: .5; cursor: progress; }
+.map-head-tools { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+/* Same height and frame as the Nordic/Europe switch next to it */
+.map-share-btn { display: inline-flex; align-self: stretch; align-items: center; gap: 6px; background: var(--card-2); border: 1px solid var(--border); border-radius: 9px;
+  padding: 6px 12px; color: var(--text); font-size: .88rem; line-height: 1.2; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+.map-share-btn svg { width: 16px; height: 16px; color: var(--primary); flex: none; }
+.map-share-btn:hover, .map-share-btn[aria-expanded="true"] { background: var(--tint); }
+.map-share-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.map-share-btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .map-title { font-size: 1.15rem; font-weight: 600; margin: 0; }
 .map-hint { margin: 2px 0 0; }
 .map-title-short { display: none; }
@@ -520,6 +524,14 @@ body.currency-eur .hide-eur { display: none; }
   .map-title-long, .map-hint { display: none; }
   .map-title-short { display: inline; }
   .segmented button { padding: 4px 9px; }
+  .map-head-tools { gap: 6px; }
+  .map-share-btn { padding: 5px 9px; gap: 5px; }
+}
+/* Narrow phones: the buttons move to a row of their own rather than breaking the title */
+@media (max-width: 480px) {
+  .map-head { flex-wrap: wrap; row-gap: 8px; }
+  .map-title { white-space: nowrap; }
+  .map-head-tools { margin-left: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
 }
 
 /* share */
