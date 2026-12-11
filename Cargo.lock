@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "spotweb"
-version = "2.13.1"
+version = "2.14.0"
 dependencies = [
  "anyhow",
  "axum",

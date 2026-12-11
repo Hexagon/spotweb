@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 4 dec 2026 (2.13.1). Bygget, clippy och de 140 testerna är gröna. Den här versionen bygger på
+Uppdaterad 11 dec 2026 (2.14.0). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
