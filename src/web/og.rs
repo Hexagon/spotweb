@@ -72,11 +72,11 @@ fn bbox(d: &str) -> [f64; 4] {
         .filter_map(|s| s.parse().ok())
         .collect();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in nums.chunks_exact(2) {
-        x0 = x0.min(p[0]);
-        x1 = x1.max(p[0]);
-        y0 = y0.min(p[1]);
-        y1 = y1.max(p[1]);
+    for &[x, y] in nums.as_chunks::<2>().0 {
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
     }
     [x0, y0, x1 - x0, y1 - y0]
 }
