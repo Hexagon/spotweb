@@ -64,12 +64,9 @@
 
   <aside class="card zone-panel" id="zone-panel" aria-live="polite">
     <header class="card-head zone-panel-head">
-      <div>
-        <h2 data-zone-title>&nbsp;</h2>
-        <div class="muted small" data-zone-sub>&nbsp;</div>
-      </div>
+      <h2 class="sr-only" data-zone-title>&nbsp;</h2>
       <div class="zone-tools">
-      <select class="compact-select" id="zone-select" aria-label="{{ t('nav.area') }}">
+      <select class="zone-title-select" id="zone-select" aria-label="{{ t('nav.area') }}">
         {%- for c in countries %}
         <optgroup label="{{ t('countries.' ~ c.id) }}">
           {%- for a in c.areas %}
@@ -80,7 +77,7 @@
       </select>
       {{ m.share(attrs="data-share-zone") }}
       </div>
-      <a class="btn zone-more" data-zone-link href="/">{{ t("overview.more_about") }} <span data-zone-name></span> &rsaquo;</a>
+      <div class="muted small zone-sub"><span data-zone-sub>&nbsp;</span> &middot; <a data-zone-link href="/">{{ t("overview.more_about") }} <span data-zone-name></span> &rsaquo;</a></div>
     </header>
     <div class="zone-stats">
       <div class="zs-now">
