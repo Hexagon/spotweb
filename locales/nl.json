@@ -168,6 +168,16 @@
       "started_planned_maintenance": "wordt beïnvloed door gepland onderhoud dat begint ",
       "done": " en wordt naar schatting afgerond "
     },
+    "nuclear": {
+      "title": "Kernenergie in ",
+      "of": "van",
+      "available": "beschikbaar",
+      "out": "buiten bedrijf",
+      "production": "Productie nu",
+      "until": "tot",
+      "all_running": "Er is nu geen reactor buiten bedrijf.",
+      "note": "Geïnstalleerd vermogen en storingen volgens ENTSO-E. Wat buiten bedrijf is, wordt berekend uit de storingsmeldingen, ook reactoren die op verminderd vermogen draaien."
+    },
     "longtermchart": {
       "title": "Stroomprijs per maand - ",
       "countryDescriptionPart1": "De tabel hieronder toont de gemiddelde prijs voor elk elektriciteitsgebied in",
@@ -190,6 +200,11 @@
     "map": {
       "title": "Stroomprijzen en elektriciteitsstromen nu",
       "title_short": "Stroomprijs nu",
+      "share_map": "Kaart delen",
+      "share_image": "Afbeelding delen",
+      "download_image": "Afbeelding downloaden",
+      "copy_image": "Afbeelding kopiëren",
+      "image_copied": "Afbeelding gekopieerd",
       "hint": "Klik op een biedzone voor meer informatie",
       "view_nordic": "Noordse landen",
       "view_europe": "Europa",

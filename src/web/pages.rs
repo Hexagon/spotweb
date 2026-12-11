@@ -553,6 +553,41 @@ async fn forecast_ctx(
     Ok(())
 }
 
+/// Nuclear power available in the country now, when it has nuclear capacity or outages
+async fn nuclear_ctx(st: &WebState, c: &Country) -> Result<Value, Response> {
+    let installed = data::installed_capacity(&st.app, c.id, "B14")
+        .await
+        .map_err(internal)?;
+    let outages = data::outages(&st.app, c.id).await.map_err(internal)?;
+    let gl = data::current_generation_and_load(&st.app)
+        .await
+        .map_err(internal)?;
+    let production = gl
+        .iter()
+        .filter(|r| c.areas.iter().any(|a| a.name == r.area))
+        .flat_map(|r| r.mix.iter())
+        .filter(|(g, _)| g == "nuclear")
+        .map(|(_, v)| *v)
+        .reduce(|a, b| a + b);
+    let Some(s) = crate::nuclear::summarize(*installed, &outages.0, production) else {
+        return Ok(Value::Null);
+    };
+    let tz = c.timezone();
+    let mut v = json!(s);
+    v["units"] = json!(s
+        .units
+        .iter()
+        .map(|u| json!({
+            "name": u.name,
+            "planned": u.planned,
+            "unavailable": u.unavailable,
+            "nominal": u.nominal,
+            "end": fmt_date(&tz, u.end),
+        }))
+        .collect::<Vec<_>>());
+    Ok(v)
+}
+
 /// Reservoir filling for an area or country page, when the zone reports it
 async fn reservoir_ctx(
     st: &WebState,
@@ -607,6 +642,23 @@ pub async fn index(State(st): State<WebState>, uri: Uri, headers: HeaderMap) -> 
     };
     let (mut ctx, mut boot) = base(&st, &lang, "index", head, &uri, &headers).await?;
     set_modified(&mut ctx, &today(&TimeZone::UTC).to_string());
+    // Shared links show today's map as their preview: the view in the link (`?view=europe`),
+    // and a new image url every quarter hour so link previews do not keep an old one
+    let q = url_pairs(uri.query().unwrap_or(""));
+    let view = match q.get("view").map(String::as_str) {
+        Some(v @ ("nordic" | "europe")) => format!("&view={v}"),
+        _ => String::new(),
+    };
+    let site = ctx
+        .get("site_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let quarter = now_ms() / (15 * 60_000);
+    ctx.insert(
+        "og_image".into(),
+        json!(format!("{site}/og/map.png?lang={lang}{view}&t={quarter}")),
+    );
     let now = data::now_prices(&st.app).await.map_err(internal)?;
     let genload = data::current_generation_and_load(&st.app)
         .await
@@ -758,6 +810,7 @@ pub async fn country(
     ctx.insert("areas".into(), json!(areas));
     ctx.insert("production".into(), overview);
     ctx.insert("outages".into(), outages_ctx(&st, c).await?);
+    ctx.insert("nuclear".into(), nuclear_ctx(&st, c).await?);
     boot.insert("country".into(), json!(c));
     boot.insert("areas".into(), json!(areas));
     boot.insert("production".into(), series);
@@ -811,6 +864,7 @@ pub async fn area(
     if single {
         ctx.insert("outages".into(), outages_ctx(&st, c).await?);
     }
+    ctx.insert("nuclear".into(), nuclear_ctx(&st, c).await?);
 
     // Description with today's (and tomorrow's) prices in the default currency
     let num = |k: &str| ov.get(k).and_then(Value::as_f64);

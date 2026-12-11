@@ -38,7 +38,7 @@ spotweb back-fills prices since 2021, which takes a while (ENTSO-e is queried po
 | -------------------------------- | ------------------------------------------------------------------------ |
 | `spotweb serve`                  | Web server + scheduler (default). `--no-scheduler` for a read-only node. |
 | `spotweb import-v1 [db/main.db]` | Import history from a 1.x database. Safe to run repeatedly.              |
-| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules`, `forecasts` once. |
+| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules`, `forecasts`, `installed` once. |
 | `spotweb repair-prices [AREA…]`  | Refetch months with incomplete days in stored history. `--from DATE`.    |
 | `spotweb backup <file>`          | Consistent online copy, safe while running. `*.zst` is zstd-compressed.  |
 
@@ -89,6 +89,7 @@ Same timing as 1.x, in `SPOTWEB_SCHEDULE_TZ` (DST changes are handled):
 | `schedules`  | 13:10 and 15:10, day-ahead scheduled exchanges and capacity for both directions of every border, today and tomorrow (skips what is complete) |
 | `reservoirs` | 10:35, the last eight weeks per zone (one request each); the first time a zone has data, its history since 2015 a year per request |
 | `forecasts`  | 10:20, 18:20 and 20:20, day-ahead forecasts of load (A65) and wind and solar (A69) per zone for today and tomorrow, a request each; a forecast stored up to the end of tomorrow is not asked for again. Kept 90 days |
+| `installed`  | 04:40, installed capacity per production type (A68) for this year, or last year until this year is published; a zone with this year stored is asked again only on Mondays |
 
 Runs only fetch what can have changed:
 
@@ -196,6 +197,16 @@ tomorrow's forecast against the price once it is published, otherwise today's.
 the facts in `data`. Atom feeds at
 `/news/feed.xml?lang=sv` (global), `&country=sv` or `&area=SE3`. See [docs/news.md](docs/news.md), also for pushing
 news through the local news service.
+
+`GET /og/map.png?lang=sv[&view=nordic|europe]` – the start page map as a 1200×630 PNG (price in every zone right now,
+legend and the site's address), the start page's `og:image` and `twitter:image`, so shared links show today's map.
+Rendered with resvg and an embedded font (Liberation Sans, SIL OFL 1.1, see `src/web/fonts/LICENSE.txt`), at most once per
+language, view and quarter hour.
+
+The start page reads the map's state from its address, so a shared link opens the map as it was shared:
+`/?view=europe&layer=co2&at=<epoch ms>#SE3` (view, layer, a time on today's or tomorrow's slider, and the chosen zone).
+These apply to the visit only and do not change the visitor's saved choices. Links from the map's share menu carry
+`utm_source=share&utm_medium=<channel>&utm_campaign=map`.
 
 `GET /api/v2/status` – latest data, last job runs, `healthy`/`problems` and HTTP statistics (`http`). `GET /healthz` – liveness probe.
 `GET /healthz/data` – `200` when prices are complete for today (and tomorrow after 15:00 CET) and load and generation are

@@ -168,6 +168,16 @@
       "started_planned_maintenance": "está afectado por un mantenimiento planificado que comienza el ",
       "done": " y se estima que finalizará el "
     },
+    "nuclear": {
+      "title": "Energía nuclear en ",
+      "of": "de",
+      "available": "disponibles",
+      "out": "fuera de servicio",
+      "production": "Producción ahora",
+      "until": "hasta el",
+      "all_running": "Ningún reactor está fuera de servicio ahora.",
+      "note": "Capacidad instalada e indisponibilidades según ENTSO-E. Lo que está fuera de servicio se calcula a partir de los avisos de indisponibilidad, incluidos los reactores a potencia reducida."
+    },
     "longtermchart": {
       "title": "Precio de la electricidad por mes - ",
       "countryDescriptionPart1": "La tabla a continuación muestra el precio promedio para cada área eléctrica en",
@@ -190,6 +200,11 @@
     "map": {
       "title": "Precio de la electricidad y flujos ahora",
       "title_short": "Precio ahora",
+      "share_map": "Compartir el mapa",
+      "share_image": "Compartir imagen",
+      "download_image": "Descargar imagen",
+      "copy_image": "Copiar imagen",
+      "image_copied": "Imagen copiada",
       "hint": "Haz clic en una zona de oferta para más información",
       "view_nordic": "Países nórdicos",
       "view_europe": "Europa",

@@ -851,7 +851,10 @@ series:
   // Map layers: the price at the chosen time, or a value of the latest measured production
   // (shares and carbon intensity of the production in the zone, net balance)
   const LAYERS = ["price", "renewable", "fossil_free", "co2", "balance"];
-  map.layer = LAYERS.includes(store.get("sw_map_layer")) ? store.get("sw_map_layer") : "price";
+  // A shared link carries the view, layer and time of the map it was shared from (`?view=europe&layer=co2&at=<ms>`);
+  // they apply to this visit and do not change the visitor's own choices
+  const urlParams = new URLSearchParams(location.search);
+  map.layer = [urlParams.get("layer"), store.get("sw_map_layer")].find((l) => LAYERS.includes(l)) || "price";
   const layerValue = (name, layer = map.layer) => {
     if (layer === "price") return zoneAt(name);
     const gl = boot.zones[name] && boot.zones[name].gl;
@@ -1109,9 +1112,9 @@ series:
     });
 
     // View presets
-    const setView = (v, animate) => {
+    const setView = (v, animate, keep) => {
       map.view = v;
-      store.set("sw_map_view", v);
+      if (!keep) store.set("sw_map_view", v);
       $$("[data-map-view]", app).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mapView === v)));
       const to = v === "nordic" ? map.nordic : map.europe;
       if (animate) animateTo(to); else setVB(to, 0);
@@ -1133,7 +1136,8 @@ series:
       resizeTimer = setTimeout(() => { scale(); applyScale(); if (map.ready) safe(mapOverlay); }, 150);
     });
     $$("[data-map-view]", app).forEach((b) => b.addEventListener("click", () => setView(b.dataset.mapView, true)));
-    setView(store.get("sw_map_view") || (NORDIC.includes(lang) ? "nordic" : "europe"), false);
+    const linkView = ["nordic", "europe"].includes(urlParams.get("view")) ? urlParams.get("view") : null;
+    setView(linkView || store.get("sw_map_view") || (NORDIC.includes(lang) ? "nordic" : "europe"), false, !!linkView);
 
     const fromHash = decodeURIComponent(location.hash.slice(1)).toUpperCase();
     const initial = [fromHash, store.get("sw_map_area"), app.dataset.defaultArea].find((n) => n && boot.zones[n]);
@@ -1174,6 +1178,12 @@ series:
       play.title = t("map.play");
     };
     map.stopPlay = stop;
+    // A time from a shared link, if it is still on the slider
+    const at = Number(urlParams.get("at"));
+    if (at > 0) {
+      const st = Math.floor((at - sliderStart()) / QUARTER);
+      if (st >= 0 && st <= Number(slider.max) && st !== nowStep()) map.time = sliderStart() + st * QUARTER;
+    }
     slider.addEventListener("input", () => { stop(); setTime(Number(slider.value)); });
     $("[data-map-live]", box).addEventListener("click", () => { stop(); setTime(nowStep()); });
     // Plays an hour at a time from the chosen time (from the start at the end) to the end
@@ -1614,6 +1624,8 @@ series:
   // Buttons with [data-share]. Touch devices get the system share sheet, others a small menu.
   // Links are resolved against the address the visitor uses and carry no language, so the
   // recipient sees the page in their own language.
+  // Set by shareUi for other parts of the page (the map's share button)
+  const shareApi = {};
   const shareUi = () => {
     const abs = (u) => new URL(u, location.origin).href;
     const nowText = (v) => (v && v !== "-" ? `${v} ${unit()} ${t("overview.right_now")}` : "");
@@ -1637,6 +1649,8 @@ series:
       };
     };
     const message = (s) => (s.text ? `${s.title}: ${s.text}` : s.title);
+    // The address to share through a channel (`s.link(channel)` adds campaign tags)
+    const urlFor = (s, channel) => (s.link ? s.link(channel) : s.url);
 
     let toastEl = null;
     let toastTimer = 0;
@@ -1687,21 +1701,25 @@ series:
       }
       const e = encodeURIComponent;
       const msg = message(s);
+      const u = (c) => urlFor(s, c);
       const links = [
-        [t("share.email"), `mailto:?subject=${e(s.title)}&body=${e(`${msg}\n${s.url}`)}`],
-        ["WhatsApp", `https://wa.me/?text=${e(`${msg} ${s.url}`)}`],
-        ["Facebook", `https://www.facebook.com/sharer/sharer.php?u=${e(s.url)}`],
-        ["X", `https://x.com/intent/post?text=${e(msg)}&url=${e(s.url)}`],
-        ["LinkedIn", `https://www.linkedin.com/sharing/share-offsite/?url=${e(s.url)}`],
+        [t("share.email"), `mailto:?subject=${e(s.title)}&body=${e(`${msg}\n${u("email")}`)}`],
+        ["WhatsApp", `https://wa.me/?text=${e(`${msg} ${u("whatsapp")}`)}`],
+        ["Facebook", `https://www.facebook.com/sharer/sharer.php?u=${e(u("facebook"))}`],
+        ["X", `https://x.com/intent/post?text=${e(msg)}&url=${e(u("x"))}`],
+        ["LinkedIn", `https://www.linkedin.com/sharing/share-offsite/?url=${e(u("linkedin"))}`],
       ];
+      const extra = s.extra || [];
       menu.innerHTML =
-        `<input class="share-url" readonly value="${esc(s.url)}" aria-label="${esc(t("share.copy"))}">` +
+        `<input class="share-url" readonly value="${esc(u("copy"))}" aria-label="${esc(t("share.copy"))}">` +
         `<button type="button" role="menuitem" data-act="copy">${esc(t("share.copy"))}</button>` +
+        extra.map((x, i) => `<button type="button" role="menuitem" data-extra="${i}">${esc(x.label)}</button>`).join("") +
         (navigator.share ? `<button type="button" role="menuitem" data-act="native">${esc(t("share.more"))}</button>` : "") +
         links.map(([n, h]) => `<a role="menuitem" href="${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join("");
-      $("[data-act=copy]", menu).addEventListener("click", () => { copy(s.url); close(true); });
+      $("[data-act=copy]", menu).addEventListener("click", () => { copy(u("copy")); close(true); });
+      $$("[data-extra]", menu).forEach((b) => b.addEventListener("click", () => { close(true); extra[Number(b.dataset.extra)].run(); }));
       const nat = $("[data-act=native]", menu);
-      if (nat) nat.addEventListener("click", () => { close(true); navigator.share({ title: s.title, text: msg, url: s.url }).catch(() => {}); });
+      if (nat) nat.addEventListener("click", () => { close(true); navigator.share({ title: s.title, text: msg, url: u("native") }).catch(() => {}); });
       $$("a", menu).forEach((a) => a.addEventListener("click", () => close(false)));
       $(".share-url", menu).addEventListener("focus", (ev) => ev.target.select());
 
@@ -1716,6 +1734,9 @@ series:
       $("[data-act=copy]", menu).focus();
     };
 
+    shareApi.open = (btn, s) => { if (current === btn) { close(false); return; } close(false); open(btn, s); };
+    shareApi.toast = toast;
+    shareApi.message = message;
     document.addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-share]");
       if (btn) {
@@ -1731,10 +1752,214 @@ series:
         open(btn, s);
         return;
       }
-      if (menu && !menu.hidden && !menu.contains(ev.target)) close(false);
+      if (menu && !menu.hidden && !menu.contains(ev.target) && !(current && current.contains(ev.target))) close(false);
     });
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && menu && !menu.hidden) close(true); });
     window.addEventListener("resize", () => close(false));
+  };
+
+  // --------------------------------------------------------------- map image
+  // The map as a PNG, with title, time and legend: shared as a file where the browser can
+  // (phones), downloaded otherwise. The SVG is drawn with its computed styles inlined, so the
+  // image looks like the page, in the current theme, view and zoom.
+  const mapImageUi = () => {
+    const btn = $("[data-map-image]");
+    if (!btn || !window.HTMLCanvasElement) return;
+    const STYLE_PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-linejoin",
+      "stroke-linecap", "opacity", "display", "visibility", "paint-order", "font-family", "font-size", "font-weight",
+      "letter-spacing", "font-variant-numeric", "text-anchor", "dominant-baseline", "stop-color", "stop-opacity", "vector-effect"];
+    const cssVar = (el, name, d) => getComputedStyle(el).getPropertyValue(name).trim() || d;
+
+    const svgImage = (w, h) => {
+      const src = map.svg;
+      const copy = src.cloneNode(true);
+      const from = [src, ...src.querySelectorAll("*")];
+      const to = [copy, ...copy.querySelectorAll("*")];
+      const drop = [];
+      from.forEach((el, i) => {
+        // Moving dashes and invisible hit areas are for the page only
+        if (el.classList.contains("flow-dash") || el.classList.contains("flow-hit")) { drop.push(to[i]); return; }
+        const cs = getComputedStyle(el);
+        to[i].setAttribute("style", STYLE_PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";"));
+        to[i].removeAttribute("class");
+      });
+      drop.forEach((el) => el.remove());
+      copy.setAttribute("width", String(w));
+      copy.setAttribute("height", String(h));
+      copy.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      const xml = new XMLSerializer().serializeToString(copy);
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("map image"));
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      });
+    };
+
+    const render = async () => {
+      if (!map.svg) throw new Error("no map");
+      const card = btn.closest(".card") || document.body;
+      const vb = map.svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+      const W = 1200;
+      const mapH = Math.round(Math.min(1500, (W * vb[3]) / vb[2]));
+      const HEAD = 76, FOOT = 64, S = 2;
+      const H = HEAD + mapH + FOOT;
+      const canvas = document.createElement("canvas");
+      canvas.width = W * S;
+      canvas.height = H * S;
+      const g = canvas.getContext("2d");
+      g.scale(S, S);
+      const bg = getComputedStyle(card).backgroundColor;
+      const ink = cssVar(card, "--text", "#222");
+      const muted = cssVar(card, "--muted", "#777");
+      const font = getComputedStyle(document.body).fontFamily;
+      g.fillStyle = bg && bg !== "rgba(0, 0, 0, 0)" ? bg : cssVar(document.body, "--bg", "#fff");
+      g.fillRect(0, 0, W, H);
+
+      // Title, and the time the map shows
+      const t0 = map.time === null || map.time === undefined ? Date.now() : map.time;
+      const title = map.layer === "price" ? t("map.title_short") : t("map.layer_" + map.layer);
+      g.textBaseline = "alphabetic";
+      g.fillStyle = ink;
+      g.font = `600 28px ${font}`;
+      g.fillText(title, 24, 42);
+      g.fillStyle = muted;
+      g.font = `400 17px ${font}`;
+      const when = `${dayFmt.format(new Date(t0))} ${hhmm(t0)}`;
+      const measured = map.layer === "price" ? "" : ($("[data-flows-updated]") || {}).textContent || "";
+      g.fillText(measured ? `${when} · ${measured}` : when, 24, 66);
+      // The address, clearly, so the image leads back to the site
+      g.textAlign = "right";
+      g.fillStyle = cssVar(card, "--primary", "#1f5fd6");
+      g.font = `700 24px ${font}`;
+      g.fillText(location.host, W - 24, 44);
+      g.textAlign = "left";
+
+      g.drawImage(await svgImage(W, mapH), 0, HEAD, W, mapH);
+
+      // Legend: the ramp as on the page, with its ends and range
+      const y = HEAD + mapH + FOOT / 2;
+      const txt = (sel) => { const el = $(sel); return el && !el.hidden ? el.textContent.trim() : ""; };
+      let x = 24;
+      g.font = `400 16px ${font}`;
+      g.textBaseline = "middle";
+      const put = (s, color = muted) => { if (!s) return; g.fillStyle = color; g.fillText(s, x, y); x += g.measureText(s).width + 10; };
+      put(txt("[data-legend-lo]"));
+      const ramp = $(".legend-ramp");
+      const colors = ramp ? (ramp.style.background.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi) || []) : [];
+      if (colors.length) {
+        const grad = g.createLinearGradient(x, 0, x + 180, 0);
+        colors.forEach((c, i) => grad.addColorStop(colors.length > 1 ? i / (colors.length - 1) : 0, c));
+        g.fillStyle = grad;
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x, y - 7, 180, 14, 7); else g.rect(x, y - 7, 180, 14);
+        g.fill();
+        x += 190;
+      }
+      put(txt("[data-legend-hi]"));
+      x += 6;
+      const range = [txt("[data-legend-min]"), txt("[data-legend-max]")];
+      if (range[0] && range[0] !== "-") put(`${range[0]} – ${range[1]} ${txt("[data-legend-unit]")}`, ink);
+      if (map.layer === "price") put(txt("[data-legend-price]"));
+      if (txt("[data-legend-negative]")) {
+        g.fillStyle = cssVar(map.svg, "--map-negative", "#3b82c4");
+        g.fillRect(x, y - 7, 14, 14);
+        x += 20;
+        put(txt("[data-legend-negative]"));
+      }
+      put(txt("[data-legend-equal]"));
+      return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png"));
+    };
+
+    const fileName = () => {
+      const d = new Date(map.time === null || map.time === undefined ? Date.now() : map.time);
+      const p = (n) => String(n).padStart(2, "0");
+      return `spotweb-${map.layer}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.png`;
+    };
+    // Link to the map as it is shown: view, layer, time and the chosen zone, tagged with the
+    // channel it was shared through so the visits show up in the statistics
+    const link = (channel) => {
+      const u = new URL("/", location.origin);
+      if (map.view) u.searchParams.set("view", map.view);
+      if (map.layer && map.layer !== "price") u.searchParams.set("layer", map.layer);
+      if (map.time !== null && map.time !== undefined) u.searchParams.set("at", String(map.time));
+      if (channel) {
+        u.searchParams.set("utm_source", "share");
+        u.searchParams.set("utm_medium", channel);
+        u.searchParams.set("utm_campaign", "map");
+      }
+      if (map.selected) u.hash = map.selected;
+      return u.href;
+    };
+    const info = () => {
+      const t0 = map.time === null || map.time === undefined ? Date.now() : map.time;
+      const title = map.layer === "price" ? t("map.title_short") : t("map.layer_" + map.layer);
+      // The chosen zone's price, as a reason to open the link
+      const v = map.layer === "price" && map.selected ? zoneAt(map.selected) : null;
+      const zone = v === null || v === undefined || price(v) === "-" ? "" : `${map.selected} ${price(v)} ${unit()}, `;
+      return { title, text: `${zone}${dayFmt.format(new Date(t0))} ${hhmm(t0)}`, url: link(""), link };
+    };
+    const download = (blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName();
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    };
+    // The image is drawn once per click and kept for the menu's actions
+    let image = null;
+    const getImage = async () => image || (image = await render());
+    const nativeShare = async (s, blob) => {
+      const file = typeof File === "function" ? new File([blob], fileName(), { type: "image/png" }) : null;
+      const url = s.link("native");
+      // Some apps drop `url` when a file is shared, so the link is in the text as well
+      const text = `${shareApi.message(s)}\n${url}`;
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: s.title, text, url });
+      else await navigator.share({ title: s.title, text: shareApi.message(s), url });
+    };
+    let busy = false;
+    btn.addEventListener("click", async () => {
+      if (busy) return;
+      const s = info();
+      const extra = [
+        { label: t("map.download_image"), run: async () => download(await getImage()) },
+      ];
+      if (navigator.share) extra.unshift({ label: t("map.share_image"), run: async () => { try { await nativeShare(s, await getImage()); } catch (_e) { /* cancelled */ } } });
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        extra.push({
+          label: t("map.copy_image"),
+          run: async () => {
+            try {
+              await navigator.clipboard.write([new ClipboardItem({ "image/png": getImage() })]);
+              shareApi.toast(t("map.image_copied"));
+            } catch (e) { console.error(e); }
+          },
+        });
+      }
+      s.extra = extra;
+      image = null;
+      const touch = window.matchMedia("(pointer: coarse)").matches;
+      if (touch && navigator.share) {
+        // Phones: the system share sheet with the image, the text and the link
+        busy = true;
+        btn.setAttribute("aria-busy", "true");
+        try {
+          await nativeShare(s, await getImage());
+        } catch (e) {
+          // Some browsers allow sharing only right after the tap: the menu then offers it again
+          if (e && e.name === "NotAllowedError" && shareApi.open) shareApi.open(btn, s);
+        } finally {
+          busy = false;
+          btn.removeAttribute("aria-busy");
+        }
+        return;
+      }
+      if (shareApi.open) shareApi.open(btn, s);
+      // Draw the image while the menu is open, so its actions are quick
+      getImage().catch((e) => console.error(e));
+    });
   };
 
   // ------------------------------------------------------------ settings UI
@@ -1890,6 +2115,7 @@ series:
 
   settingsUi();
   safe(shareUi);
+  safe(mapImageUi);
   safe(custom);
   rerender();
 

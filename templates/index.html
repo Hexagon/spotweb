@@ -8,9 +8,14 @@
         <h1 class="map-title"><span class="map-title-long">{{ t("map.title") }}</span><span class="map-title-short">{{ t("map.title_short") }}</span></h1>
         <p class="muted small map-hint">{{ t("map.hint") }}</p>
       </div>
-      <div class="segmented" role="group" aria-label="{{ t('map.zoom') }}">
-        <button type="button" data-map-view="nordic" aria-pressed="true">{{ t("map.view_nordic") }}</button>
-        <button type="button" data-map-view="europe" aria-pressed="false">{{ t("map.view_europe") }}</button>
+      <div class="map-head-tools">
+        <div class="segmented" role="group" aria-label="{{ t('map.zoom') }}">
+          <button type="button" data-map-view="nordic" aria-pressed="true">{{ t("map.view_nordic") }}</button>
+          <button type="button" data-map-view="europe" aria-pressed="false">{{ t("map.view_europe") }}</button>
+        </div>
+        <button type="button" class="icon-btn" data-map-image aria-label="{{ t('map.share_map') }}" title="{{ t('map.share_map') }}" aria-haspopup="menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 0 0 21 5a3 3 0 1 0-5.91.7L8.04 9.81A3 3 0 1 0 6 15c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65A2.92 2.92 0 1 0 18 16.08z"/></svg>
+        </button>
       </div>
     </header>
     <div class="map-wrap" tabindex="0" aria-label="{{ t('map.zoom_help') }}">

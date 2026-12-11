@@ -34,6 +34,9 @@
 {%- if reservoir %}
 {{ m.reservoir_card(reservoir, t("countries." ~ country.id)) }}
 {%- endif %}
+{%- if nuclear %}
+{{ m.nuclear_card(nuclear, country) }}
+{%- endif %}
 
 <div class="grid grid-2">
   <section class="card">

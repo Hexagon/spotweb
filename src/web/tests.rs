@@ -1442,6 +1442,57 @@ async fn forecast_api_and_card() {
 }
 
 #[tokio::test]
+async fn map_preview_image() {
+    let app = test_app();
+    let (s, _, h) = get(&app, "/og/map.png?lang=sv&view=europe").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["content-type"], "image/png");
+    assert!(h["cache-control"].to_str().unwrap().contains("max-age=300"));
+    // The start page points link previews at it, in the view of the link
+    let (_, page, _) = get(&app, "/?lang=sv&view=europe").await;
+    assert!(
+        page.contains("/og/map.png?lang=sv&amp;view=europe&amp;t=")
+            || page.contains("/og/map.png?lang=sv&view=europe&t="),
+        "og:image"
+    );
+    assert!(page.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+    // Other pages keep the site's preview image
+    let (_, page, _) = get(&app, "/sv/SE3?lang=sv").await;
+    assert!(page.contains("/img/og-image.png") && !page.contains("/og/map.png"));
+}
+
+#[tokio::test]
+async fn nuclear_card() {
+    let app = test_app();
+    {
+        let mut c = app.db.conn().unwrap();
+        let year = jiff::Timestamp::now()
+            .to_zoned_datetime(crate::timeutil::stockholm())
+            .year() as i64;
+        // Last year's value is used until this year's is published
+        queries::upsert_installed(&mut c, "SE3", year - 1, &[("B14".into(), 6900.0)]).unwrap();
+        let now = crate::timeutil::now_ms();
+        c.execute(
+            "INSERT INTO outage (mrid, ts, business_type, document_type, start_date, end_date, resource_name,
+                country, psr_name, psr_nominal_power_unit, psr_nominal_power, psr_type)
+             VALUES ('m1', 0, 'Planned maintenance', 'Generation unavailability', ?1, ?2, 'F3', 'sv',
+                'Forsmark 3', 'MAW', 1200, 'Nuclear')",
+            rusqlite::params![now - 3_600_000, now + 86_400_000],
+        )
+        .unwrap();
+    }
+    let (_, page, _) = get(&app, "/sv/SE3?lang=sv").await;
+    assert!(page.contains("nuclear-card"), "no card");
+    assert!(page.contains("<strong>5,7</strong> av 6,9 GW"), "available");
+    assert!(page.contains("Forsmark 3"));
+    // The country page too; no card where there is neither capacity nor outages
+    let (_, page, _) = get(&app, "/sv?lang=sv").await;
+    assert!(page.contains("nuclear-card"));
+    let (_, page, _) = get(&app, "/no?lang=sv").await;
+    assert!(!page.contains("nuclear-card"));
+}
+
+#[tokio::test]
 async fn planned_flows_api() {
     use crate::db::queries::PlanKind;
     let app = test_app();

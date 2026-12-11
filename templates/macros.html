@@ -94,6 +94,38 @@
 </article>
 {% endmacro %}
 
+{% macro nuclear_card(n, country) %}
+<section class="card nuclear-card">
+  <header class="card-head"><h2>{{ t("nuclear.title") }}{{ t("countries." ~ country.id) }}</h2></header>
+  <div class="pad nuclear-body">
+    <div class="nuclear-now">
+      {%- if n.installed %}
+      <p class="nuclear-big"><strong>{{ gw(n.available) }}</strong> {{ t("nuclear.of") }} {{ gw(n.installed) }} GW <span class="muted">{{ t("nuclear.available") }}</span></p>
+      <div class="nuclear-bar" role="img" aria-label="{{ n.available_pct|int }} %"><span style="width: {{ n.available_pct|int }}%"></span></div>
+      {%- else %}
+      <p class="nuclear-big"><strong>{{ gw(n.unavailable) }}</strong> GW <span class="muted">{{ t("nuclear.out") }}</span></p>
+      {%- endif %}
+      {%- if n.production %}
+      <p class="small">{{ t("nuclear.production") }}: <strong>{{ gw(n.production) }} GW</strong></p>
+      {%- endif %}
+    </div>
+    <div class="nuclear-units">
+      {%- if n.units %}
+      <ul>
+        {%- for u in n.units %}
+        <li class="{% if u.planned %}planned{% else %}unplanned{% endif %}"><strong>{{ u.name }}</strong> &ndash; {{ gw(u.unavailable) }} GW
+          <span class="muted small">{% if u.planned %}{{ t("outage.planned_maintenance") }}{% else %}{{ t("outage.unplanned_outage") }}{% endif %}{% if u.end %}, {{ t("nuclear.until") }} {{ u.end }}{% endif %}</span></li>
+        {%- endfor %}
+      </ul>
+      {%- else %}
+      <p>{{ t("nuclear.all_running") }}</p>
+      {%- endif %}
+    </div>
+    <p class="muted small nuclear-note">{{ t("nuclear.note") }}</p>
+  </div>
+</section>
+{% endmacro %}
+
 {% macro outages_card(o, country) %}
 <section class="card">
   <header class="card-head"><h2>{{ t("outage.title") }}{{ t("countries." ~ country.id) }}</h2></header>

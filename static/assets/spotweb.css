@@ -309,6 +309,17 @@ tr.current td { background: rgba(79, 140, 255, .16); }
 .outage-head { display: flex; justify-content: space-between; gap: 10px; }
 .outage.planned .outage-head strong { color: var(--primary); }
 .outage.unplanned .outage-head strong { color: var(--danger); }
+.nuclear-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 4px 24px; align-items: start; }
+.nuclear-big { font-size: 1.25rem; margin: 0 0 8px; }
+.nuclear-big strong { font-size: 1.6rem; }
+.nuclear-bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; margin-bottom: 8px; }
+.nuclear-bar span { display: block; height: 100%; background: var(--success, #2e9e5b); }
+.nuclear-units ul { list-style: none; margin: 0; padding: 0; }
+.nuclear-units li { padding: 4px 0 4px 10px; border-left: 3px solid var(--danger); margin-bottom: 4px; }
+.nuclear-units li.planned { border-left-color: var(--primary); }
+.nuclear-units p { margin: 0; }
+.nuclear-note { grid-column: 1 / -1; margin: 6px 0 0; }
+@media (max-width: 700px) { .nuclear-body { grid-template-columns: 1fr; } }
 .outage-list { max-height: 640px; overflow-y: auto; }
 details summary { cursor: pointer; color: var(--primary); margin: 6px 0; }
 
@@ -359,6 +370,10 @@ body.currency-eur .hide-eur { display: none; }
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 420px); gap: var(--gap); align-items: start; margin-bottom: 6px; }
 .map-layout > .card { margin-bottom: 0; }
 .map-head { align-items: flex-start; }
+.map-head-tools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.map-head-tools .icon-btn { padding: 6px; color: var(--muted); }
+.map-head-tools .icon-btn:hover { color: var(--text); }
+.map-head-tools .icon-btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .map-title { font-size: 1.15rem; font-weight: 600; margin: 0; }
 .map-hint { margin: 2px 0 0; }
 .map-title-short { display: none; }
