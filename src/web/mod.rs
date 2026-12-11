@@ -3,6 +3,7 @@
 mod api;
 pub mod data;
 pub mod metrics;
+mod og;
 mod pages;
 pub mod ratelimit;
 
@@ -481,6 +482,7 @@ pub fn router(app: App) -> Router {
         .route("/custom", get(pages::custom))
         .route("/sitemap.xml", get(pages::sitemap))
         .route("/robots.txt", get(pages::robots))
+        .route("/og/map.png", get(og::map_png))
         .route("/llms.txt", get(pages::llms))
         .route("/api/v2/spot", get(api::spot))
         .route("/api/v2/hass", get(api::hass))

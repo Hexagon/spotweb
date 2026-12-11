@@ -603,6 +603,23 @@ pub async fn index(State(st): State<WebState>, uri: Uri, headers: HeaderMap) -> 
     };
     let (mut ctx, mut boot) = base(&st, &lang, "index", head, &uri, &headers).await?;
     set_modified(&mut ctx, &today(&TimeZone::UTC).to_string());
+    // Shared links show today's map as their preview: the view in the link (`?view=europe`),
+    // and a new image url every quarter hour so link previews do not keep an old one
+    let q = url_pairs(uri.query().unwrap_or(""));
+    let view = match q.get("view").map(String::as_str) {
+        Some(v @ ("nordic" | "europe")) => format!("&view={v}"),
+        _ => String::new(),
+    };
+    let site = ctx
+        .get("site_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let quarter = now_ms() / (15 * 60_000);
+    ctx.insert(
+        "og_image".into(),
+        json!(format!("{site}/og/map.png?lang={lang}{view}&t={quarter}")),
+    );
     let now = data::now_prices(&st.app).await.map_err(internal)?;
     let genload = data::current_generation_and_load(&st.app)
         .await

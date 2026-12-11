@@ -198,7 +198,11 @@
     "map": {
       "title": "Elpris och överföring just nu",
       "title_short": "Elpris just nu",
-      "save_image": "Spara kartan som bild",
+      "share_map": "Dela kartan",
+      "share_image": "Dela bild",
+      "download_image": "Ladda ned bild",
+      "copy_image": "Kopiera bild",
+      "image_copied": "Bilden är kopierad",
       "hint": "Klicka på ett elområde för mer information",
       "view_nordic": "Norden",
       "view_europe": "Europa",

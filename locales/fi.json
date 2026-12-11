@@ -198,7 +198,11 @@
     "map": {
       "title": "Sähkön hinta ja siirrot nyt",
       "title_short": "Sähkön hinta nyt",
-      "save_image": "Tallenna kartta kuvana",
+      "share_map": "Jaa kartta",
+      "share_image": "Jaa kuva",
+      "download_image": "Lataa kuva",
+      "copy_image": "Kopioi kuva",
+      "image_copied": "Kuva kopioitu",
       "hint": "Napsauta tarjousaluetta nähdäksesi lisätietoja",
       "view_nordic": "Pohjoismaat",
       "view_europe": "Eurooppa",

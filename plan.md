@@ -275,8 +275,16 @@ avbrott (A77/A80). Ordningen nedan är förslaget till ordning för PR:erna. Pun
     för avbrotten (punkt 28).
 56. **Obalanspriser (A85) och reglerkraft**, för den som vill fördjupa sig. Nischat, men lätt att lägga till som eget
     kort när jobbinfrastrukturen ändå byggs ut för punkt 50.
-57. ✅ Klart: kameraknappen i kartans huvud gör en PNG med rubrik, tid och teckenförklaring (delningsmenyn på
-    telefoner, annars nedladdning). Ursprunglig beskrivning: **Spara kartan som bild**, för delning (PNG från SVG:n i klienten, med teckenförklaring och tidpunkt).
+57. ✅ Klart: delningsknappen i kartans huvud. På telefoner öppnas systemets delningsmeny med kartan som bild, en
+    text med valt områdes pris och länken (i texten också, eftersom en del appar tappar `url` när en fil delas). På
+    datorn öppnas delningsmenyn (kopiera länk, e-post, WhatsApp, Facebook, X, LinkedIn) med "Ladda ned bild" och
+    "Kopiera bild". Länken öppnar kartan som den delades (`?view=…&layer=…&at=…#SE3`) och har
+    `utm_source=share&utm_medium=<kanal>&utm_campaign=map`. Bilden har adressen tydligt uppe till höger.
+    Förhandsbild för delade länkar: `/og/map.png` ritas på servern med resvg (dagens pris i varje område, Norden
+    eller Europa, i besökarens språk och valuta) och är startsidans `og:image` med `summary_large_image`. Kostnad:
+    binären +3,7 MB (varav typsnitt 0,8 MB), releasebygget cirka 40 s längre, 45–55 ms per bild som cachas en kvart.
+    Följ upp: hur förhandsbilden ser ut i Facebook, LinkedIn, X, WhatsApp och Slack (Facebook Sharing Debugger,
+    LinkedIn Post Inspector), och delningar per kanal i statistiken (`utm_campaign=map`). Ursprunglig beskrivning: **Spara kartan som bild**, för delning (PNG från SVG:n i klienten, med teckenförklaring och tidpunkt).
 58. ✅ **Kompaktare huvud på mobil.** Under 800 px ligger Home Assistant, Tabell, Hjälp och Inställningar i en meny (⋯),
     så att toppraden blir en rad även på områdessidorna (kortare knappar, områdena rullar i sidled om de inte får plats).
     Kartans rubrik blir kortare ("Elpris just nu") och delar rad med Norden/Europa. Menyerna stängs vid klick utanför

@@ -198,7 +198,11 @@
     "map": {
       "title": "Stroomprijzen en elektriciteitsstromen nu",
       "title_short": "Stroomprijs nu",
-      "save_image": "Kaart opslaan als afbeelding",
+      "share_map": "Kaart delen",
+      "share_image": "Afbeelding delen",
+      "download_image": "Afbeelding downloaden",
+      "copy_image": "Afbeelding kopiëren",
+      "image_copied": "Afbeelding gekopieerd",
       "hint": "Klik op een biedzone voor meer informatie",
       "view_nordic": "Noordse landen",
       "view_europe": "Europa",

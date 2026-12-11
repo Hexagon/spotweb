@@ -1258,6 +1258,26 @@ async fn reservoirs_api_and_card() {
 }
 
 #[tokio::test]
+async fn map_preview_image() {
+    let app = test_app();
+    let (s, _, h) = get(&app, "/og/map.png?lang=sv&view=europe").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["content-type"], "image/png");
+    assert!(h["cache-control"].to_str().unwrap().contains("max-age=300"));
+    // The start page points link previews at it, in the view of the link
+    let (_, page, _) = get(&app, "/?lang=sv&view=europe").await;
+    assert!(
+        page.contains("/og/map.png?lang=sv&amp;view=europe&amp;t=")
+            || page.contains("/og/map.png?lang=sv&view=europe&t="),
+        "og:image"
+    );
+    assert!(page.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+    // Other pages keep the icon
+    let (_, page, _) = get(&app, "/sv/SE3?lang=sv").await;
+    assert!(page.contains("icon-512x512.png") && !page.contains("/og/map.png"));
+}
+
+#[tokio::test]
 async fn nuclear_card() {
     let app = test_app();
     {
