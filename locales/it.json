@@ -200,7 +200,11 @@
     "map": {
       "title": "Prezzi dell'elettricità e flussi di energia adesso",
       "title_short": "Prezzi adesso",
-      "save_image": "Salva la mappa come immagine",
+      "share_map": "Condividi la mappa",
+      "share_image": "Condividi immagine",
+      "download_image": "Scarica immagine",
+      "copy_image": "Copia immagine",
+      "image_copied": "Immagine copiata",
       "hint": "Fai clic su una zona di mercato per maggiori informazioni",
       "view_nordic": "Paesi nordici",
       "view_europe": "Europa",

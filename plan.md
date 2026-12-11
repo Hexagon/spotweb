@@ -62,6 +62,9 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
   som inte har kunnat testas härifrån (punkt 11).
 - **Kärnkraft (54):** kontrollera efter första körningen av `installed` (04:40) att A68 svarar för SE, FI och de
   andra länderna med kärnkraft, och att reaktorernas namn i avbrotten ser rimliga ut i kortet.
+- **Delning av kartan (57):** hur förhandsbilden `/og/map.png` ser ut i Facebook, LinkedIn, X, WhatsApp och Slack
+  (Facebook Sharing Debugger, LinkedIn Post Inspector), att delningsmenyn med bild fungerar i Safari på iPhone, och
+  delningar per kanal i statistiken (`utm_campaign=map`).
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -122,3 +125,12 @@ DK1→DE-LU har en enda punkt som fylls ut till hela dygnet.
 (A68) till tabellen `installed`, för i år eller i fjol tills årets är publicerat. Kortet "Kärnkraft i …" på lands- och
 områdessidorna visar tillgänglig av installerad effekt, produktionen nu och vilka reaktorer som är ur drift (per
 enhet räknas det största avbrottet, och A77/A80 läggs inte ihop).
+
+**2.14.0 – dela kartan (punkt 57):** delningsknappen i kartans huvud. På telefoner öppnas systemets delningsmeny med
+kartan som bild, en text med valt områdes pris och länken (också i texten, eftersom en del appar tappar `url` när en
+fil delas). På datorn öppnas delningsmenyn (kopiera länk, e-post, WhatsApp, Facebook, X, LinkedIn) med "Ladda ned
+bild" och "Kopiera bild". Länken öppnar kartan som den delades (`?view=…&layer=…&at=…#SE3`) och har
+`utm_source=share&utm_medium=<kanal>&utm_campaign=map`. `/og/map.png` ritas på servern med resvg (dagens pris i
+varje område, Norden eller Europa, i besökarens språk och valuta) och är startsidans `og:image`; övriga sidor har
+kvar `/img/og-image.png`. Kostnad: binären +3,7 MB (typsnitt 0,8 MB), releasebygget cirka 40 s längre, 45–55 ms
+per bild som cachas en kvart.

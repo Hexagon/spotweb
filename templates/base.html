@@ -28,12 +28,14 @@
   {%- if canonical %}
   <meta property="og:url" content="{{ canonical|attr }}">
   {%- endif %}
-  <meta property="og:image" content="{{ (site_url ~ '/img/og-image.png')|attr }}">
+  {%- set og = og_image or (site_url ~ '/img/og-image.png') %}
+  <meta property="og:image" content="{{ og|attr }}">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="{{ t('page.title')|attr }}">
+  <meta property="og:image:alt" content="{{ (t('map.title') if og_image else t('page.title'))|attr }}">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="{{ (site_url ~ '/img/og-image.png')|attr }}">
+  <meta name="twitter:image" content="{{ og|attr }}">
   {%- if feed %}
   <link rel="alternate" type="application/atom+xml" title="{{ t('pages.news.title') }}" href="{{ feed|attr }}">
   {%- endif %}

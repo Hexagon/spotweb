@@ -198,6 +198,16 @@ the facts in `data`. Atom feeds at
 `/news/feed.xml?lang=sv` (global), `&country=sv` or `&area=SE3`. See [docs/news.md](docs/news.md), also for pushing
 news through the local news service.
 
+`GET /og/map.png?lang=sv[&view=nordic|europe]` – the start page map as a 1200×630 PNG (price in every zone right now,
+legend and the site's address), the start page's `og:image` and `twitter:image`, so shared links show today's map.
+Rendered with resvg and an embedded font (Liberation Sans, SIL OFL 1.1, see `src/web/fonts/LICENSE.txt`), at most once per
+language, view and quarter hour.
+
+The start page reads the map's state from its address, so a shared link opens the map as it was shared:
+`/?view=europe&layer=co2&at=<epoch ms>#SE3` (view, layer, a time on today's or tomorrow's slider, and the chosen zone).
+These apply to the visit only and do not change the visitor's saved choices. Links from the map's share menu carry
+`utm_source=share&utm_medium=<channel>&utm_campaign=map`.
+
 `GET /api/v2/status` – latest data, last job runs, `healthy`/`problems` and HTTP statistics (`http`). `GET /healthz` – liveness probe.
 `GET /healthz/data` – `200` when prices are complete for today (and tomorrow after 15:00 CET) and load and generation are
 current, else `503`.

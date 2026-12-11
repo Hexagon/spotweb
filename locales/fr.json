@@ -200,7 +200,11 @@
     "map": {
       "title": "Prix de l'électricité et flux en ce moment",
       "title_short": "Prix actuel",
-      "save_image": "Enregistrer la carte en image",
+      "share_map": "Partager la carte",
+      "share_image": "Partager l'image",
+      "download_image": "Télécharger l'image",
+      "copy_image": "Copier l'image",
+      "image_copied": "Image copiée",
       "hint": "Cliquez sur une zone de prix pour plus d'informations",
       "view_nordic": "Pays nordiques",
       "view_europe": "Europe",

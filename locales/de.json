@@ -200,7 +200,11 @@
     "map": {
       "title": "Strompreise und Lastflüsse aktuell",
       "title_short": "Strompreis jetzt",
-      "save_image": "Karte als Bild speichern",
+      "share_map": "Karte teilen",
+      "share_image": "Bild teilen",
+      "download_image": "Bild herunterladen",
+      "copy_image": "Bild kopieren",
+      "image_copied": "Bild kopiert",
       "hint": "Klicken Sie auf eine Gebotszone für mehr Informationen",
       "view_nordic": "Nordeuropa",
       "view_europe": "Europa",

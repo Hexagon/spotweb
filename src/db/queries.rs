@@ -1658,7 +1658,6 @@ pub fn installed_capacity(
     Ok(sum)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
