@@ -78,6 +78,9 @@ impl RequestError {
         if e.is_timeout() {
             return Self::Timeout(timeout);
         }
+        // The URL carries the API token (securityToken=...), and these messages end up in the
+        // public job status, so drop it before formatting
+        let e = e.without_url();
         // Include the source chain, reqwest's own message is just "error sending request"
         let mut msg = e.to_string();
         let mut src = std::error::Error::source(&e);
@@ -86,7 +89,7 @@ impl RequestError {
             msg.push_str(&s.to_string());
             src = s.source();
         }
-        Self::Connection(msg)
+        Self::Connection(redact_token(&msg))
     }
 
     /// Whether the request is worth retrying soon, and after how long (relative to `base`).
@@ -99,6 +102,27 @@ impl RequestError {
             _ => None,
         }
     }
+}
+
+/// Masks the value of any `securityToken=` parameter in `s`, so an API token never reaches logs or
+/// the public job status even if an error message includes a request URL.
+pub fn redact_token(s: &str) -> String {
+    const KEY: &str = "securityToken=";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(i + KEY.len());
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c == '&' || c == ')' || c == '"' || c == '\'' || c.is_whitespace())
+            .unwrap_or(tail.len());
+        if end > 0 {
+            out.push_str("***");
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// See [`RequestError::retry_delay`]. Other errors (e.g. unparsable responses) are not retried.
@@ -829,6 +853,39 @@ fn unzip_documents(body: &[u8]) -> anyhow::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn redacts_token() {
+        use super::redact_token;
+        assert_eq!(
+            redact_token("error sending request for url (https://x/api?securityToken=abc-123&documentType=A44)"),
+            "error sending request for url (https://x/api?securityToken=***&documentType=A44)"
+        );
+        assert_eq!(
+            redact_token("a securityToken=s1 b securityToken=s2"),
+            "a securityToken=*** b securityToken=***"
+        );
+        assert_eq!(redact_token("no token here"), "no token here");
+        assert_eq!(redact_token("securityToken="), "securityToken=");
+    }
+
+    #[tokio::test]
+    async fn connection_error_does_not_leak_token() {
+        // Nothing listens on port 1, so the request fails with a connection error
+        let client = super::Client::with_endpoint(
+            "secret-token-42".into(),
+            "http://127.0.0.1:1/api".into(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let err = client
+            .query(&[("documentType", "A44".into())])
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#} {err:?}");
+        assert!(err.downcast_ref::<super::RequestError>().is_some(), "{msg}");
+        assert!(!msg.contains("secret-token-42"), "{msg}");
+    }
+
     #[test]
     fn unzips_all_documents() {
         use std::io::Write;
