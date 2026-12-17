@@ -130,6 +130,22 @@ async fn spot_api_shape() {
     let (s, body, _) = get(&app, "/api/v2/spot?period=daily&area=SE1").await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(body.contains("Missing/invalid parameters"));
+    // `start`/`end` and dates without leading zeros give the same answer
+    let t = today(&crate::timeutil::stockholm());
+    let unpadded = format!("{}-{}-{}", t.year(), t.month(), t.day());
+    let (_, padded, _) = get(
+        &app,
+        &format!("/api/v2/spot?period=daily&area=SE1&startDate={d}&endDate={d}"),
+    )
+    .await;
+    for q in [
+        format!("startDate={unpadded}&endDate={unpadded}"),
+        format!("start={d}&end={unpadded}"),
+    ] {
+        let (s, body, _) = get(&app, &format!("/api/v2/spot?period=daily&area=SE1&{q}")).await;
+        assert_eq!(s, StatusCode::OK, "{q}: {body}");
+        assert_eq!(body, padded, "{q}");
+    }
     // Exact interval that does not exist returns empty data
     let (_, body, _) = get(
         &app,

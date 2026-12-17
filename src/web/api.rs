@@ -136,6 +136,9 @@ fn interval_mode(q: &HashMap<String, String>, area: &str) -> IntervalMode {
 
 /// `GET /api/v2/spot?period=hourly&area=SE1&startDate=2024-01-01&endDate=2024-01-31[&currency=SEK][&rates=daily|latest][&interval=PT15M]`
 ///
+/// `start`/`end` are accepted for `startDate`/`endDate`, and dates without leading zeros
+/// (`2024-1-1`).
+///
 /// With `currency`, every price is converted with the ECB rate of its own (local) day before it is grouped,
 /// the last bank day's rate for weekends and holidays. `rates=latest` converts everything with the latest rate
 /// instead, which is what 2.6 and earlier did.
@@ -155,8 +158,13 @@ pub async fn spot(
     };
     let tz = country.timezone();
     let (Some(start), Some(end)) = (
-        param(&q, "startDate").and_then(|s| parse_api_date(s, &tz)),
-        param(&q, "endDate").and_then(|s| parse_api_date(s, &tz)),
+        // `start`/`end` like `/api/v2/flows`, which clients often guess
+        param(&q, "startDate")
+            .or_else(|| param(&q, "start"))
+            .and_then(|s| parse_api_date(s, &tz)),
+        param(&q, "endDate")
+            .or_else(|| param(&q, "end"))
+            .and_then(|s| parse_api_date(s, &tz)),
     ) else {
         return bad_request("Missing/invalid parameters");
     };

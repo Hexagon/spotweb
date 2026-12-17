@@ -124,7 +124,23 @@ pub fn parse_api_date(s: &str, tz: &TimeZone) -> Option<Date> {
         return Some(t.to_zoned_datetime(tz.clone()).date());
     }
     // Something like 2024-01-01T00:00 without zone
-    s.get(..10).and_then(|d| d.parse::<Date>().ok())
+    if let Some(d) = s.get(..10).and_then(|d| d.parse::<Date>().ok()) {
+        return Some(d);
+    }
+    unpadded_date(s)
+}
+
+/// `YYYY-M-D` without leading zeros (`2026-12-1`), which some clients send
+fn unpadded_date(s: &str) -> Option<Date> {
+    let mut it = s.split('-');
+    let (y, m, d) = (it.next()?, it.next()?, it.next()?);
+    let ok = |p: &str, n: std::ops::RangeInclusive<usize>| {
+        n.contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit())
+    };
+    if it.next().is_some() || !ok(y, 4..=4) || !ok(m, 1..=2) || !ok(d, 1..=2) {
+        return None;
+    }
+    Date::new(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?).ok()
 }
 
 /// Parse an instant given to the API, in ms. Accepts RFC 3339 timestamps, local date-times in `tz`
@@ -233,6 +249,12 @@ mod tests {
             parse_api_date("2024-01-31T10:00", &tz),
             Some(date(2024, 1, 31))
         );
+        // Without leading zeros
+        assert_eq!(parse_api_date("2026-12-1", &tz), Some(date(2026, 12, 1)));
+        assert_eq!(parse_api_date("2026-1-31", &tz), Some(date(2026, 1, 31)));
+        assert_eq!(parse_api_date("2026-2-30", &tz), None);
+        assert_eq!(parse_api_date("2026-12-1-1", &tz), None);
+        assert_eq!(parse_api_date("26-12-1", &tz), None);
         assert_eq!(parse_api_date("nonsense", &tz), None);
         assert_eq!(parse_api_date("ååååååå", &tz), None);
     }

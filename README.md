@@ -124,6 +124,10 @@ earlier always did). Converted responses also carry `currency` and `rates`, and 
 1.x. Without it (new behaviour) the area's current resolution is preferred and older days fall back to what is available, so
 long ranges cover both hourly and 15-minute history. Averages are time weighted.
 
+`start` and `end` are accepted instead of `startDate` and `endDate`, and dates without leading zeros (`2024-1-1`) too.
+An `interval` the area does not have for a day gives no rows for it: since October 2025 most areas have `PT15M` only,
+so `interval=PT60M` gives nothing for newer days. Leave `interval` out to get every day.
+
 One request covers at most 31 days for `hourly`/`minimum` and 366 days for `daily` (new); longer groupings are not limited.
 Responses carry a `source` field, and a `note` when prices were converted from EUR.
 

@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 17 dec 2026 (2.15.0). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
+Uppdaterad 17 dec 2026 (2.15.1). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -16,12 +16,7 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P1
 
-61. **60 % av anropen till `/api/v2/spot` svarar 400.** Den 28 nov fick 71 av 117 anrop 400. Det kan vara gamla
-    1.x-klienter eller Home Assistant-mallar med parametrar som 2.x inte godtar. Exempel som ger 400 i dag: bara
-    `startDate`, datum som millisekunder och `period=raw`. Sedan 2.11.1 loggas varje 400-svar under `/api/` med
-    querysträng och user agent (högst 30 per minut, ingen IP):
-    `journalctl -u spotweb | grep 'refused (400)'`. Kvar: läs loggen efter några dagar och bestäm om något ska
-    godtas igen eller bara dokumenteras.
+Inget kvar just nu (punkt 61 är klar i 2.15.1, se Klart).
 
 ### P2 – Ny data från ENTSO-e
 
@@ -146,3 +141,10 @@ bara som `secrets::Public` (maskerade och utan querysträngar). Gamla rader mask
 (samma sammanfattning som kortet), `installed` per område och `utilization` för vind och sol (nu mot installerad
 effekt). Produktionen nu i kärnkraftskortet visades aldrig, eftersom produktionen söktes på områdets namn i stället
 för dess id (`BZN|SE3`); det är rättat.
+
+**2.15.1 – 400-svar från API:t (punkt 61):** siffran 60 % var fel. Loggen på core 30 nov–17 dec visade 0,3 % av
+anropen till `/api/v2/spot` (387 av 123 035 sedan en omstart), 465–542 400-svar per dygn. 96 % kom från en enda Home
+Assistant-klient som frågar var tredje minut med `startDate=2026-12-1` (utan inledande nolla). Resten, cirka 320, var
+gissade url:er (`start`/`end`, `month=`, `date=`, hela frågan url-kodad, ISO-perioder). `/api/v2/spot` godtar nu
+datum utan inledande nollor och `start`/`end` i stället för `startDate`/`endDate`. Samma klient skickar
+`interval=PT60M`, som inte ger några rader för dagar med bara kvartspriser; det är avsiktligt och står nu i README.
