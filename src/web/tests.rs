@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use crate::db::{queries, Db};
@@ -1470,8 +1470,24 @@ async fn nuclear_card() {
             .to_zoned_datetime(crate::timeutil::stockholm())
             .year() as i64;
         // Last year's value is used until this year's is published
-        queries::upsert_installed(&mut c, "SE3", year - 1, &[("B14".into(), 6900.0)]).unwrap();
+        queries::upsert_installed(
+            &mut c,
+            "SE3",
+            year - 1,
+            &[("B14".into(), 6900.0), ("B19".into(), 8000.0)],
+        )
+        .unwrap();
         let now = crate::timeutil::now_ms();
+        // Generation is stored per zone id
+        let period = now - now.rem_euclid(900_000) - 900_000;
+        for (psr, v) in [("B14", 5400.0), ("B19", 2000.0)] {
+            c.execute(
+                "INSERT INTO generation (area, period, interval, psr, value)
+                 VALUES ('BZN|SE3', ?1, 'PT15M', ?2, ?3)",
+                rusqlite::params![period, psr, v],
+            )
+            .unwrap();
+        }
         c.execute(
             "INSERT INTO outage (mrid, ts, business_type, document_type, start_date, end_date, resource_name,
                 country, psr_name, psr_nominal_power_unit, psr_nominal_power, psr_type)
@@ -1485,11 +1501,43 @@ async fn nuclear_card() {
     assert!(page.contains("nuclear-card"), "no card");
     assert!(page.contains("<strong>5,7</strong> av 6,9 GW"), "available");
     assert!(page.contains("Forsmark 3"));
+    assert!(page.contains("<strong>5,4 GW</strong>"), "production");
     // The country page too; no card where there is neither capacity nor outages
     let (_, page, _) = get(&app, "/sv?lang=sv").await;
     assert!(page.contains("nuclear-card"));
     let (_, page, _) = get(&app, "/no?lang=sv").await;
     assert!(!page.contains("nuclear-card"));
+
+    // The same summary for the writer, with wind and solar against installed capacity
+    let (s, body) = send(
+        super::news_router(app.clone()),
+        "GET",
+        "/api/v2/local/zones?area=SE3",
+        Some("test-token-0123456789"),
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let n = &v["nuclear"]["sv"];
+    assert_eq!(n["installed"], 6900.0, "{v}");
+    assert_eq!(n["available"], 5700.0);
+    assert_eq!(n["production"], 5400.0);
+    assert_eq!(n["units"][0]["name"], "Forsmark 3");
+    let z = &v["data"][0];
+    assert_eq!(z["installed"]["by_type_mw"]["wind"], 8000.0);
+    assert_eq!(z["utilization"]["wind"]["pct"], 25.0);
+    assert!(z["utilization"]["solar"].is_null());
+    let (_, body) = send(
+        super::news_router(app.clone()),
+        "GET",
+        "/api/v2/local/zones?country=no",
+        Some("test-token-0123456789"),
+        "",
+    )
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["nuclear"], json!({}));
 }
 
 #[tokio::test]

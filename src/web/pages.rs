@@ -555,21 +555,7 @@ async fn forecast_ctx(
 
 /// Nuclear power available in the country now, when it has nuclear capacity or outages
 async fn nuclear_ctx(st: &WebState, c: &Country) -> Result<Value, Response> {
-    let installed = data::installed_capacity(&st.app, c.id, "B14")
-        .await
-        .map_err(internal)?;
-    let outages = data::outages(&st.app, c.id).await.map_err(internal)?;
-    let gl = data::current_generation_and_load(&st.app)
-        .await
-        .map_err(internal)?;
-    let production = gl
-        .iter()
-        .filter(|r| c.areas.iter().any(|a| a.name == r.area))
-        .flat_map(|r| r.mix.iter())
-        .filter(|(g, _)| g == "nuclear")
-        .map(|(_, v)| *v)
-        .reduce(|a, b| a + b);
-    let Some(s) = crate::nuclear::summarize(*installed, &outages.0, production) else {
+    let Some(s) = data::nuclear(&st.app, c).await.map_err(internal)? else {
         return Ok(Value::Null);
     };
     let tz = c.timezone();

@@ -557,6 +557,48 @@ pub async fn installed_capacity(
         .await
 }
 
+/// Installed capacity of one zone per `psr_group` (MW) with its year, latest year up to this
+/// year
+pub async fn installed_area(
+    app: &App,
+    area: &'static str,
+) -> anyhow::Result<Arc<Option<queries::InstalledByGroup>>> {
+    let db = app.db.clone();
+    let year = jiff::Timestamp::now()
+        .to_zoned_datetime(crate::timeutil::stockholm())
+        .year() as i64;
+    app.cache
+        .get_or_load(
+            "installed",
+            format!("area:{area}"),
+            Duration::from_secs(6 * 3600),
+            || async move {
+                db.run(move |c| Ok(queries::installed_by_group(c, area, year)?))
+                    .await
+            },
+        )
+        .await
+}
+
+/// Nuclear power available in a country now (see [`crate::nuclear::summarize`]), `None` when
+/// the country has neither nuclear capacity nor nuclear outages
+pub async fn nuclear(app: &App, c: &Country) -> anyhow::Result<Option<crate::nuclear::Summary>> {
+    let installed = installed_capacity(app, c.id, "B14").await?;
+    let outages = outages(app, c.id).await?;
+    let gl = current_generation_and_load(app).await?;
+    // Generation rows are per zone id (`BZN|SE3`)
+    let production = gl
+        .iter()
+        .filter(|r| c.areas.iter().any(|a| a.id == r.area))
+        .flat_map(|r| r.mix.iter())
+        .filter(|(g, _)| g == "nuclear")
+        .map(|(_, v)| *v)
+        .reduce(|a, b| a + b);
+    Ok(crate::nuclear::summarize(
+        *installed, &outages.0, production,
+    ))
+}
+
 /// Net flow per border at the latest stored time (last 12 hours)
 pub async fn current_flows(app: &App) -> anyhow::Result<Arc<crate::flows::Flows>> {
     let now = now_ms();

@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 11 dec 2026 (2.14.0). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
+Uppdaterad 17 dec 2026 (2.15.0). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -25,9 +25,7 @@ Inga kända just nu (punkt 60 är rättad i 2.11.1, se Klart).
 
 ### P2 – Ny data från ENTSO-e
 
-54. **Kärnkraften i den lokala API:n och utnyttjande för vind och sol.** Kortet för tillgänglig kärnkraft finns sedan
-    2.14.0 (se Klart). Kvar: samma sammanfattning i `/api/v2/local/` för skribenten, och utnyttjandet för vind och sol
-    ("vind 3,1 av 16 GW") med den installerade effekten som redan sparas.
+Inget kvar just nu (punkt 54 är klar i 2.15.0, se Klart).
 
 ### P3
 
@@ -134,3 +132,17 @@ bild" och "Kopiera bild". Länken öppnar kartan som den delades (`?view=…&lay
 varje område, Norden eller Europa, i besökarens språk och valuta) och är startsidans `og:image`; övriga sidor har
 kvar `/img/og-image.png`. Kostnad: binären +3,7 MB (typsnitt 0,8 MB), releasebygget cirka 40 s längre, 45–55 ms
 per bild som cachas en kvart.
+
+**2.14.1–2.14.3:** knappen "Dela som bild" på kartan och länken bara en gång när en bild delas (#104), områdesväljaren
+som rubrik i kartpanelen och delningsknappen till vänster på telefoner (#105), beroenden uppdaterade (#106) och
+timeout för jobbet `schedules` höjd till 3600 s, eftersom det tog 1 730 s och slog i gränsen på 1 800 s när ENTSO-e
+var långsam (#107).
+
+**Hemligheter (#109, #110):** ENTSO-e-token syntes i felmeddelanden i `/api/v2/status`. All maskering finns nu i
+`src/secrets.rs`: kända tokens registreras vid start, varje loggrad maskeras och jobbens meddelanden sparas och visas
+bara som `secrets::Public` (maskerade och utan querysträngar). Gamla rader maskeras när de läses.
+
+**2.15.0 – kärnkraft och vind/sol för skribenten (punkt 54, resten):** `/api/v2/local/zones` har `nuclear` per land
+(samma sammanfattning som kortet), `installed` per område och `utilization` för vind och sol (nu mot installerad
+effekt). Produktionen nu i kärnkraftskortet visades aldrig, eftersom produktionen söktes på områdets namn i stället
+för dess id (`BZN|SE3`); det är rättat.

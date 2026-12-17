@@ -152,6 +152,15 @@ residual load and price per hour; near 1 when the price follows the residual loa
 forecast for tomorrow is usually there from about 10:30, wind and solar from about 18:30 (CET). The hours are in
 `/api/v2/forecast?area=SE3`.
 
+`installed` has the zone's installed capacity per production type (`year`, `by_type_mw`, ENTSO-e A68, the latest
+year published), `null` until the `installed` job has run. `utilization` compares the current generation with it for
+wind and solar: `now_mw`, `installed_mw` and `pct` ("wind 3.1 of 16 GW"), for the types the zone has capacity for.
+
+`nuclear` (next to `data`, per country id, for the countries in the request with nuclear capacity or outages) is the
+nuclear card of the site: `installed`, `unavailable` and `available` (MW), `available_pct`, `production` (latest
+measured, MW) and `units` out of service now, largest first (`name`, `planned`, `unavailable`, `nominal`, `end`,
+`reason`). A unit reported both as a production unit and as generation units is counted once.
+
 #### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
 
 Also public as `/api/v2/month`. Every zone's average of the month (default this month, CET), so far: the stored days of the month, tomorrow
