@@ -89,7 +89,7 @@ impl RequestError {
             msg.push_str(&s.to_string());
             src = s.source();
         }
-        Self::Connection(redact_token(&msg))
+        Self::Connection(crate::secrets::redact(&msg).into_owned())
     }
 
     /// Whether the request is worth retrying soon, and after how long (relative to `base`).
@@ -102,27 +102,6 @@ impl RequestError {
             _ => None,
         }
     }
-}
-
-/// Masks the value of any `securityToken=` parameter in `s`, so an API token never reaches logs or
-/// the public job status even if an error message includes a request URL.
-pub fn redact_token(s: &str) -> String {
-    const KEY: &str = "securityToken=";
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(i + KEY.len());
-        out.push_str(head);
-        let end = tail
-            .find(|c: char| c == '&' || c == ')' || c == '"' || c == '\'' || c.is_whitespace())
-            .unwrap_or(tail.len());
-        if end > 0 {
-            out.push_str("***");
-        }
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// See [`RequestError::retry_delay`]. Other errors (e.g. unparsable responses) are not retried.
@@ -504,6 +483,8 @@ impl Client {
         endpoint: String,
         timeout: Duration,
     ) -> anyhow::Result<Self> {
+        // Masked in logs, stored job messages and the public status from now on
+        crate::secrets::register(&token);
         let http = reqwest::Client::builder()
             .user_agent(concat!("spotweb/", env!("CARGO_PKG_VERSION")))
             .timeout(timeout)
@@ -853,21 +834,6 @@ fn unzip_documents(body: &[u8]) -> anyhow::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn redacts_token() {
-        use super::redact_token;
-        assert_eq!(
-            redact_token("error sending request for url (https://x/api?securityToken=abc-123&documentType=A44)"),
-            "error sending request for url (https://x/api?securityToken=***&documentType=A44)"
-        );
-        assert_eq!(
-            redact_token("a securityToken=s1 b securityToken=s2"),
-            "a securityToken=*** b securityToken=***"
-        );
-        assert_eq!(redact_token("no token here"), "no token here");
-        assert_eq!(redact_token("securityToken="), "securityToken=");
-    }
-
     #[tokio::test]
     async fn connection_error_does_not_leak_token() {
         // Nothing listens on port 1, so the request fails with a connection error
