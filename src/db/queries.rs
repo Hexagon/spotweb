@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::price::SpotRow;
+use crate::secrets::Public;
 
 // ---------------------------------------------------------------------------
 // Spot prices
@@ -1011,10 +1012,19 @@ pub fn job_finished(
     message: &str,
     failures: &[AreaFailure],
 ) -> rusqlite::Result<()> {
+    // Stored only to be shown publicly, so never store anything that is not
+    let message = Public::new(message);
     let failures = if failures.is_empty() {
         None
     } else {
-        serde_json::to_string(failures).ok()
+        let public: Vec<PublicFailure> = failures
+            .iter()
+            .map(|f| PublicFailure {
+                area: Public::new(&f.area),
+                error: Public::new(&f.error),
+            })
+            .collect();
+        serde_json::to_string(&public).ok()
     };
     c.execute(
         "UPDATE job_run SET finished = ?2, ok = ?3, message = ?4, status = ?5, failures = ?6 WHERE id = ?1",
@@ -1022,7 +1032,7 @@ pub fn job_finished(
             id,
             now,
             matches!(status, RunStatus::Ok | RunStatus::Partial),
-            message,
+            message.as_str(),
             status.as_str(),
             failures
         ],
@@ -1040,7 +1050,7 @@ pub fn job_finished(
 pub fn job_mark_interrupted(c: &Connection, now: i64, message: &str) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE job_run SET finished = ?1, ok = 0, message = ?2, status = ?3 WHERE finished IS NULL",
-        params![now, message, RunStatus::Interrupted.as_str()],
+        params![now, Public::new(message).as_str(), RunStatus::Interrupted.as_str()],
     )
 }
 
@@ -1052,9 +1062,17 @@ pub struct JobStatus {
     /// `true` unless the job failed as a whole (kept for compatibility, see `status`)
     pub ok: Option<bool>,
     pub status: RunStatus,
-    pub message: Option<String>,
+    /// Public (`/api/v2/status`), so only [`Public`] text: secrets masked, URL queries dropped
+    pub message: Option<Public>,
     /// Areas that failed in a `partial` run
-    pub failures: Vec<AreaFailure>,
+    pub failures: Vec<PublicFailure>,
+}
+
+/// [`AreaFailure`] as shown publicly
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct PublicFailure {
+    pub area: Public,
+    pub error: Public,
 }
 
 pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
@@ -1077,13 +1095,11 @@ pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
             finished: r.get::<_, Option<i64>>(2)?.map(crate::timeutil::js_iso),
             ok,
             status,
-            // Masked on read too: runs before 2.14.3 may have stored the API token in an error
-            message: r
-                .get::<_, Option<String>>(4)?
-                .map(|m| crate::entsoe::redact_token(&m)),
+            // Sanitized on read too: runs before 2.14.3 may have stored the API token in an error
+            message: r.get::<_, Option<String>>(4)?.map(|m| Public::new(&m)),
             failures: r
                 .get::<_, Option<String>>(6)?
-                .and_then(|f| serde_json::from_str(&crate::entsoe::redact_token(&f)).ok())
+                .and_then(|f| serde_json::from_str(&f).ok())
                 .unwrap_or_default(),
         })
     })?;
@@ -2064,7 +2080,9 @@ mod tests {
         assert_eq!(get("load").status, RunStatus::Ok);
         assert_eq!(get("prices").status, RunStatus::Partial);
         assert_eq!(get("prices").ok, Some(true));
-        assert_eq!(get("prices").failures, f);
+        assert_eq!(get("prices").failures.len(), 1);
+        assert_eq!(&*get("prices").failures[0].area, "SE2");
+        assert_eq!(&*get("prices").failures[0].error, "upstream timeout");
         assert_eq!(get("outages").status, RunStatus::Running);
     }
 
@@ -2079,10 +2097,30 @@ mod tests {
             error: leaked.into(),
         }];
         job_finished(&c, p, 2, RunStatus::Failed, leaked, &f).unwrap();
+        // Nothing secret is even stored
+        let stored: String = c
+            .query_row(
+                "SELECT message || failures FROM job_run WHERE id = ?1",
+                [p],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!stored.contains("tok-1"), "{stored}");
+        // Rows stored raw by older versions are sanitized on read
+        let old = job_started(&c, "load", 1).unwrap();
+        c.execute(
+            "UPDATE job_run SET finished = 2, ok = 0, status = 'failed', message = ?2, failures = ?3 WHERE id = ?1",
+            params![old, leaked, serde_json::to_string(&f).unwrap()],
+        )
+        .unwrap();
         let runs = latest_job_runs(&c).unwrap();
         let json = serde_json::to_string(&runs).unwrap();
         assert!(!json.contains("tok-1"), "{json}");
-        assert!(json.contains("securityToken=***&a=b"), "{json}");
+        assert!(!json.contains("securityToken"), "{json}");
+        assert!(
+            json.contains("error sending request for url (https://x/api)"),
+            "{json}"
+        );
     }
 
     #[test]

@@ -1994,3 +1994,52 @@ async fn month_api_is_public() {
     let (s, _, _) = get(&app, "/api/v2/month?area=XX9").await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn status_never_shows_secrets() {
+    let app = test_app();
+    // The news token is registered by App::new; the ENTSO-e token would be too
+    crate::secrets::register("entsoe-secret-5d1e0b");
+    let leaks = [
+        "error sending request for url (https://web-api.tp.entsoe.eu/api?securityToken=entsoe-secret-5d1e0b&documentType=A44)",
+        "news push failed: Authorization: Bearer test-token-0123456789",
+        "upstream said test-token-0123456789",
+        "failed for url (https://x/api?someNewParam=raw-unknown-77&a=b)",
+        "API_TOKEN=raw-env-value-31 not accepted",
+    ];
+    {
+        let c = app.db.conn().unwrap();
+        for (i, leak) in leaks.iter().enumerate() {
+            let job = crate::jobs::Job::ALL[i].name();
+            let id = queries::job_started(&c, job, 1).unwrap();
+            let f = vec![queries::AreaFailure {
+                area: "SE3".into(),
+                error: (*leak).into(),
+            }];
+            queries::job_finished(&c, id, 2, queries::RunStatus::Partial, leak, &f).unwrap();
+        }
+        // A row stored raw, as by versions before 2.14.3
+        let job = crate::jobs::Job::ALL[leaks.len()].name();
+        let id = queries::job_started(&c, job, 1).unwrap();
+        c.execute(
+            "UPDATE job_run SET finished = 2, ok = 0, status = 'failed', message = ?2 WHERE id = ?1",
+            rusqlite::params![id, leaks[0]],
+        )
+        .unwrap();
+    }
+    let (s, body, _) = get(&app, "/api/v2/status").await;
+    assert_eq!(s, StatusCode::OK);
+    for secret in [
+        "entsoe-secret-5d1e0b",
+        "test-token-0123456789",
+        "raw-unknown-77",
+        "raw-env-value-31",
+        "securityToken",
+    ] {
+        assert!(!body.contains(secret), "{secret} in {body}");
+    }
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let jobs = v["jobs"].as_array().unwrap();
+    assert!(jobs.len() > leaks.len(), "{body}");
+    assert!(body.contains("https://web-api.tp.entsoe.eu/api)"), "{body}");
+}

@@ -15,6 +15,7 @@ mod news;
 mod nuclear;
 mod price;
 mod reservoir;
+mod secrets;
 mod timeutil;
 mod web;
 mod xml;
@@ -256,6 +257,10 @@ impl App {
         let token = env_opt("API_TOKEN")
             .or_else(|| env_opt("SPOTWEB_API_TOKEN"))
             .unwrap_or_default();
+        if let Some(t) = &cfg.news_token {
+            // Masked in logs, stored job messages and the public status (as is API_TOKEN)
+            secrets::register(t);
+        }
         let api_rate_limiter = cfg
             .api_rate_limit
             .map(|n| web::ratelimit::RateLimiter::new(n, cfg.trusted_proxies.clone()));
@@ -285,7 +290,9 @@ fn init_logging(debug: bool) {
     let ansi = !under_systemd
         && std::env::var_os("NO_COLOR").is_none()
         && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    // Every log line goes through the secret masking, see `secrets`
     let builder = tracing_subscriber::fmt()
+        .with_writer(secrets::log_writer)
         .with_env_filter(filter)
         .with_target(false)
         .with_ansi(ansi);
@@ -444,7 +451,11 @@ async fn main() -> anyhow::Result<()> {
                     Ok(m) => println!("{}: {m}", job.name()),
                     Err(e) => {
                         failed = true;
-                        eprintln!("{}: FAILED {e:#}", job.name());
+                        eprintln!(
+                            "{}: FAILED {}",
+                            job.name(),
+                            secrets::redact(&format!("{e:#}"))
+                        );
                     }
                 }
             }
