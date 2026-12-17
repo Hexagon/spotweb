@@ -169,7 +169,15 @@ pub async fn spot(
     }
     let from = day_range(&tz, start).0;
     let to = day_range(&tz, end).1;
-    let mode = interval_mode(&q, &area);
+    let mode = match interval_mode(&q, &area) {
+        // Grouped periods average over the day, so a day without the asked resolution (hourly
+        // clients after the switch to 15 minute prices) uses what it has instead of dropping
+        // out, which left the current month empty for `interval=PT60M`
+        IntervalMode::Exact(iv) if !matches!(grouping, Grouping::Hourly | Grouping::Minimum) => {
+            IntervalMode::Prefer(iv)
+        }
+        m => m,
+    };
 
     let latest = match param(&q, "rates").map(str::to_ascii_lowercase).as_deref() {
         None | Some("daily") => false,

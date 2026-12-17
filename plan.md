@@ -146,5 +146,10 @@ för dess id (`BZN|SE3`); det är rättat.
 visade 0,3 % av anropen till `/api/v2/spot` (387 av 123 035 sedan en omstart), 465–542 400-svar per dygn. 96 % kom
 från en enda Home Assistant-klient som frågar var tredje minut med `startDate=2026-12-1` (utan inledande nolla). Resten,
 cirka 320, var gissade url:er (`start`/`end`, `month=`, `date=`, hela frågan url-kodad, ISO-perioder). Beslut: datum
-utan nolla och `start`/`end` godtas inte. Samma klient skickar `interval=PT60M`, som avsiktligt inte ger några rader för
-dagar med bara kvartspriser.
+utan nolla och `start`/`end` godtas inte. Samma klient skickar `interval=PT60M`, som gav en tom lista för innevarande
+månad; rättat i 2.15.0 (se nedan).
+
+**2.15.0 – `interval` för grupperade perioder:** `period=monthly` (och daily, weekly, yearly, total) med
+`interval=PT60M` gav en tom lista för dagar med bara kvartspriser, alltså hela innevarande månad. Nu används det
+dagen har när den saknar den begärda upplösningen, så månaden blir ett löpande snitt. `hourly` och `minimum` gör som
+förut.
