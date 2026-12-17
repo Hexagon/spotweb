@@ -113,8 +113,9 @@ impl Job {
             Job::Outages => Duration::from_secs(3600),
             // The first run fetches the history since 2015, a year per request
             Job::Reservoirs => Duration::from_secs(1800),
-            // Two kinds for each direction of every border
-            Job::Schedules => Duration::from_secs(1800),
+            // Two kinds for each direction of every border; a run takes 900-1 750 s when
+            // ENTSO-e is slow, and the next run is two hours later
+            Job::Schedules => Duration::from_secs(3600),
             // A first run back-fills all history since 2021
             Job::Prices => Duration::from_secs(4 * 3600),
             // Two requests per border
