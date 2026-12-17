@@ -1077,10 +1077,13 @@ pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
             finished: r.get::<_, Option<i64>>(2)?.map(crate::timeutil::js_iso),
             ok,
             status,
-            message: r.get(4)?,
+            // Masked on read too: runs before 2.14.3 may have stored the API token in an error
+            message: r
+                .get::<_, Option<String>>(4)?
+                .map(|m| crate::entsoe::redact_token(&m)),
             failures: r
                 .get::<_, Option<String>>(6)?
-                .and_then(|f| serde_json::from_str(&f).ok())
+                .and_then(|f| serde_json::from_str(&crate::entsoe::redact_token(&f)).ok())
                 .unwrap_or_default(),
         })
     })?;
@@ -2063,6 +2066,23 @@ mod tests {
         assert_eq!(get("prices").ok, Some(true));
         assert_eq!(get("prices").failures, f);
         assert_eq!(get("outages").status, RunStatus::Running);
+    }
+
+    #[test]
+    fn job_status_masks_stored_token() {
+        let db = Db::open_memory();
+        let c = db.conn().unwrap();
+        let leaked = "error sending request for url (https://x/api?securityToken=tok-1&a=b)";
+        let p = job_started(&c, "prices", 1).unwrap();
+        let f = vec![AreaFailure {
+            area: "SE2".into(),
+            error: leaked.into(),
+        }];
+        job_finished(&c, p, 2, RunStatus::Failed, leaked, &f).unwrap();
+        let runs = latest_job_runs(&c).unwrap();
+        let json = serde_json::to_string(&runs).unwrap();
+        assert!(!json.contains("tok-1"), "{json}");
+        assert!(json.contains("securityToken=***&a=b"), "{json}");
     }
 
     #[test]
