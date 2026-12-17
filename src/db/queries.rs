@@ -1677,6 +1677,30 @@ pub fn installed_capacity(
     Ok(sum)
 }
 
+/// Year and installed capacity per `psr_group` (MW)
+pub type InstalledByGroup = (i64, Vec<(String, f64)>);
+
+/// Installed capacity of an area per `psr_group` (MW), from its latest year up to `year`.
+/// `None` when the area has no year stored.
+pub fn installed_by_group(
+    c: &Connection,
+    area: &str,
+    year: i64,
+) -> rusqlite::Result<Option<InstalledByGroup>> {
+    let Some(y) = c
+        .prepare_cached("SELECT MAX(year) FROM installed WHERE area = ?1 AND year <= ?2")?
+        .query_row(params![area, year], |r| r.get::<_, Option<i64>>(0))?
+    else {
+        return Ok(None);
+    };
+    let mut st = c.prepare_cached(
+        "SELECT p.psr_group, SUM(i.value) FROM installed i JOIN psr p ON p.psr = i.psr
+         WHERE i.area = ?1 AND i.year = ?2 GROUP BY p.psr_group ORDER BY p.psr_group",
+    )?;
+    let rows = st.query_map(params![area, y], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(Some((y, rows.collect::<rusqlite::Result<_>>()?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

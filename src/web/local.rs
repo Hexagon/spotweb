@@ -715,6 +715,7 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
         (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return failed(e),
     };
     let mut out = vec![];
+    let mut nuclear = serde_json::Map::new();
     for c in COUNTRIES {
         if sc.is_some_and(|s| s.0.id != c.id) {
             continue;
@@ -786,6 +787,10 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
                 Ok(_) => Value::Null,
                 Err(e) => return failed(e),
             };
+            let installed = match data::installed_area(app, a.name).await {
+                Ok(i) => i,
+                Err(e) => return failed(e),
+            };
             out.push(json!({
                 "area": a.name,
                 "long": a.long,
@@ -812,13 +817,57 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
                 },
                 "reservoir": reservoir,
                 "forecast": forecast,
+                "installed": installed.as_ref().as_ref().map(|(year, by)| json!({
+                    "year": year,
+                    "by_type_mw": by.iter().cloned().collect::<BTreeMap<_, _>>(),
+                })),
+                "utilization": utilization(
+                    installed.as_ref().as_ref().map(|i| i.1.as_slice()),
+                    g.map(|g| g.mix.as_slice()),
+                ),
             }));
+        }
+        match data::nuclear(app, c).await {
+            Ok(Some(s)) => {
+                nuclear.insert(c.id.to_string(), json!(s));
+            }
+            Ok(None) => {}
+            Err(e) => return failed(e),
         }
     }
     reply(
         StatusCode::OK,
-        json!({ "status": "ok", "time": now_ms(), "unit": { "price": "EUR/MWh", "power": "MW", "energy": "GWh" }, "data": out }),
+        json!({
+            "status": "ok",
+            "time": now_ms(),
+            "unit": { "price": "EUR/MWh", "power": "MW", "energy": "GWh" },
+            "data": out,
+            "nuclear": nuclear,
+        }),
     )
+}
+
+/// How much of the installed wind and solar capacity produces now: `{"wind": {"now_mw",
+/// "installed_mw", "pct"}}` for the types with installed capacity and a current value
+pub fn utilization(installed: Option<&[(String, f64)]>, mix: Option<&[(String, f64)]>) -> Value {
+    let mut out = serde_json::Map::new();
+    let (Some(installed), Some(mix)) = (installed, mix) else {
+        return Value::Object(out);
+    };
+    for kind in ["wind", "solar"] {
+        let cap = installed
+            .iter()
+            .find(|(g, _)| g == kind)
+            .map(|(_, v)| *v)
+            .filter(|v| *v > 0.0);
+        let Some(cap) = cap else { continue };
+        let now = mix.iter().find(|(g, _)| g == kind).map_or(0.0, |(_, v)| *v);
+        out.insert(
+            kind.into(),
+            json!({ "now_mw": now, "installed_mw": cap, "pct": r1(now / cap * 100.0) }),
+        );
+    }
+    Value::Object(out)
 }
 
 #[cfg(test)]
@@ -882,6 +931,22 @@ mod tests {
         assert_eq!(v["cheapest_day"]["date"], "2025-12-01");
         assert_eq!(v["max"], 120.0);
         assert!(compare_month(&months, &days, date(2027, 1, 1)).is_none());
+    }
+
+    #[test]
+    fn wind_and_solar_utilization() {
+        let installed = [("wind".to_string(), 16000.0), ("nuclear".into(), 7000.0)];
+        let mix = [("wind".to_string(), 3100.0), ("solar".into(), 50.0)];
+        let u = utilization(Some(&installed), Some(&mix));
+        assert_eq!(
+            u,
+            json!({ "wind": { "now_mw": 3100.0, "installed_mw": 16000.0, "pct": 19.4 } })
+        );
+        // No current generation: nothing to compare with
+        assert_eq!(utilization(Some(&installed), None), json!({}));
+        // Installed but not producing now counts as 0 %
+        let u = utilization(Some(&installed), Some(&mix[1..]));
+        assert_eq!(u["wind"]["pct"], 0.0);
     }
 
     #[test]
