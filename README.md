@@ -121,7 +121,8 @@ own local day, the last bank day's rate for weekends and holidays, before they a
 is the average of what each day cost in SEK. `rates=latest` converts everything with the latest rate instead (2.6 and
 earlier always did). Converted responses also carry `currency` and `rates`, and every row the average `rate` (currency per EUR) it was converted with. `period` is `hourly` (raw intervals, as in 1.x), `daily`,
 `weekly` (new), `monthly`, `yearly`, `total` (time is `null`) or `minimum`. With `interval` only that resolution is used, exactly like
-1.x. Without it (new behaviour) the area's current resolution is preferred and older days fall back to what is available, so
+1.x, for `hourly` and `minimum`; the other periods use what a day has when it lacks that resolution, so
+`period=monthly&interval=PT60M` still averages days with 15-minute prices only. Without it (new behaviour) the area's current resolution is preferred and older days fall back to what is available, so
 long ranges cover both hourly and 15-minute history. Averages are time weighted.
 
 One request covers at most 31 days for `hourly`/`minimum` and 366 days for `daily` (new); longer groupings are not limited.

@@ -138,6 +138,25 @@ async fn spot_api_shape() {
     .await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["data"].as_array().unwrap().len(), 0);
+    // Grouped periods fall back to the resolution the day has: the current month with
+    // `interval=PT60M` and only 15 minute prices is the running average, not empty
+    let t = today(&crate::timeutil::stockholm());
+    let first = t.first_of_month();
+    let (_, plain, _) = get(
+        &app,
+        &format!("/api/v2/spot?period=monthly&area=SE1&startDate={first}&endDate={d}"),
+    )
+    .await;
+    let (_, hourly, _) = get(
+        &app,
+        &format!(
+            "/api/v2/spot?period=monthly&area=SE1&startDate={first}&endDate={d}&interval=PT60M"
+        ),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&hourly).unwrap();
+    assert_eq!(v["data"].as_array().unwrap().len(), 1, "{hourly}");
+    assert_eq!(hourly, plain);
 }
 
 #[tokio::test]
