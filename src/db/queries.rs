@@ -1075,6 +1075,15 @@ pub struct PublicFailure {
     pub error: Public,
 }
 
+/// Start of the latest run of `job` that succeeded, at least for some zones
+pub fn last_successful_run(c: &Connection, job: &str) -> rusqlite::Result<Option<i64>> {
+    c.query_row(
+        "SELECT MAX(started) FROM job_run WHERE job = ?1 AND ok = 1",
+        params![job],
+        |r| r.get(0),
+    )
+}
+
 pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
     let mut st = c.prepare_cached(
         "SELECT job, started, finished, ok, message, status, failures FROM job_run
@@ -1675,6 +1684,13 @@ pub fn installed_capacity(
         }
     }
     Ok(sum)
+}
+
+/// `psr_group` per ENTSO-e production type code (`B14` is `nuclear`)
+pub fn psr_groups(c: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut st = c.prepare_cached("SELECT psr, psr_group FROM psr")?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
 }
 
 /// Year and installed capacity per `psr_group` (MW)

@@ -13,6 +13,7 @@ mod i18n;
 mod jobs;
 mod news;
 mod nuclear;
+mod outlook;
 mod price;
 mod reservoir;
 mod secrets;

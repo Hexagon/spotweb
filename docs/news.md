@@ -161,6 +161,38 @@ nuclear card of the site: `installed`, `unavailable` and `available` (MW), `avai
 measured, MW) and `units` out of service now, largest first (`name`, `planned`, `unavailable`, `nominal`, `end`,
 `reason`). A unit reported both as a production unit and as generation units is counted once.
 
+#### `GET /api/v2/local/outlook[?day=YYYY-MM-DD][&area=SE3|country=sv]`
+
+What is known in advance about a day (default tomorrow, CET), per zone and compared with the day before. Built from data
+that is already stored (jobs `installed`, `outages` and `schedules`).
+
+`capacity` is the generation capacity in service, `null` when the zone has neither installed capacity nor outages:
+`installed_year` and `by_type` with the production types of `installed` (`nuclear`, `water`, `wind`, `gas`, ...), each with
+
+- `installed_mw` (A68), `unavailable_mw` (outages, average of the day) and `available_mw` (the difference)
+- `available_mw_min` (the lowest at any time of the day), `available_pct` (of the installed capacity)
+- `change_mw`: `available_mw` compared with the day before
+- `notices` (outages that apply during the day) and `notices_without_power` (of those, left out of the sums because they
+  do not say how large the unit is)
+
+It is what the owners have reported, not a production forecast: only larger units have to be reported, and wind and
+solar produce what the weather gives (use `forecast` for them). When a unit has several notices the largest one counts,
+and units reported both as production and as generation units are counted once. `outages_updated` is when outages were
+last fetched (daily 08:05), so an outage reported later that day is not included. The units are in
+`/api/v2/local/outages?from=...&to=...`.
+
+`planned_flows` is the day-ahead scheduled commercial exchange (A09), `null` until it has been fetched (after 13:10,
+sometimes not complete until 14:00). It is trade between the zones, not the physical flow. Positive is export.
+
+- `by_neighbour`: per neighbour `net_export_mw` (average), `net_export_mwh`, `hours` and `complete` (every hour has
+  data), `max` and `min` (`start`, `value`: the hours with the highest and lowest net export), `export_hours`,
+  `import_hours` and `change_mw` (against the day before, `null` unless both days are complete)
+- also per neighbour: `both_directions` (`false` when ENTSO-e has a schedule for one direction only; the other counts as
+  0) and the average transfer capacity `export_capacity_mw` and `import_capacity_mw` (A61), `null` on flow-based borders
+- `net`: the same as above summed over `by_neighbour`, for the hours when all of them have data
+- `missing`: neighbours without a schedule for the day. `net` leaves them out, so do not call it the zone's total
+  when the list is not empty
+
 #### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
 
 Also public as `/api/v2/month`. Every zone's average of the month (default this month, CET), so far: the stored days of the month, tomorrow
@@ -181,7 +213,3 @@ included once it is published. Per zone:
 `POST /api/v2/news?dry_run=1` checks an item like a real push and answers with the `id`, `url`, whether it would
 `replace` an existing item, whether it would be indexed, the stored row and the text as rendered per language, without
 storing anything.
-
-#### Not available
-
-Wind, solar and load forecasts are not fetched from ENTSO-e, so spotweb has none to offer.

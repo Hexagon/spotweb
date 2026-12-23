@@ -809,6 +809,38 @@ pub async fn border_plan(app: &App, from: i64, to: i64) -> anyhow::Result<Arc<Bo
         .await
 }
 
+/// Scheduled exchange and transfer capacity per hour in `[from, to)`, for [`crate::outlook`]
+pub async fn outlook_plan(
+    app: &App,
+    from: i64,
+    to: i64,
+) -> anyhow::Result<Arc<crate::outlook::Plan>> {
+    use queries::PlanKind;
+    let db = app.db.clone();
+    app.cache
+        .get_or_load(
+            "plan",
+            format!("outlook:{from}:{to}"),
+            Duration::from_secs(30 * MIN),
+            || async move {
+                let (schedule, capacity) = db
+                    .run(move |c| {
+                        Ok((
+                            queries::plan_rows(c, PlanKind::Schedule, from - HOUR_MS, to)?,
+                            queries::plan_rows(c, PlanKind::Capacity, from - HOUR_MS, to)?,
+                        ))
+                    })
+                    .await?;
+                Ok(crate::outlook::Plan {
+                    net: crate::flows::border_series(&schedule, from, to),
+                    schedule: crate::flows::direction_series(&schedule, from, to),
+                    capacity: crate::flows::direction_series(&capacity, from, to),
+                })
+            },
+        )
+        .await
+}
+
 /// News items, newest first. Invalidated when an item is pushed or deleted.
 pub async fn news(app: &App, f: queries::NewsFilter) -> anyhow::Result<Arc<Vec<queries::NewsRow>>> {
     let db = app.db.clone();
