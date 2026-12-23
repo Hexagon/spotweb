@@ -80,7 +80,9 @@ impl Job {
         }
         const PRICES: &[Schedule] = &[every_hour(&[0]), at(&[12], &[45]), at(&[13], &[15, 30, 45])];
         const CURRENCY: &[Schedule] = &[at(&[9], &[5]), at(&[16], &[20])];
-        const OUTAGES: &[Schedule] = &[at(&[8], &[5])];
+        // In the afternoon again, for the news writer at 15:16: after the longest schedules run
+        // from 13:10 (3600 s), and over before then even if this one takes its 3600 s
+        const OUTAGES: &[Schedule] = &[at(&[8], &[5]), at(&[14], &[10])];
         const LOAD: &[Schedule] = &[every_hour(&[5])];
         const PRODUCTION: &[Schedule] = &[every_hour(&[50])];
         const FLOWS: &[Schedule] = &[every_hour(&[25])];
@@ -1710,6 +1712,13 @@ mod tests {
         assert_eq!(
             seen,
             ["12:45:00", "13:00:00", "13:15:00", "13:30:00", "13:45:00", "14:00:00"]
+        );
+        // Outages: 08:05 and 14:10
+        let s = Job::Outages.schedules();
+        assert_eq!(next_run(s, &tz, local(d, 8, 5)), Some(local(d, 14, 10)));
+        assert_eq!(
+            next_run(s, &tz, local(d, 14, 10)),
+            Some(local(date(2026, 11, 22), 8, 5))
         );
         // Daily: currency at 09:05 and 16:20, local time on both sides of DST
         let s = Job::Currency.schedules();
