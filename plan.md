@@ -153,3 +153,8 @@ månad; rättat i 2.15.0 (se nedan).
 `interval=PT60M` gav en tom lista för dagar med bara kvartspriser, alltså hela innevarande månad. Nu används det
 dagen har när den saknar den begärda upplösningen, så månaden blir ett löpande snitt. `hourly` och `minimum` gör som
 förut.
+
+**Utblick för skribenten:** ny `/api/v2/local/outlook` med tillgänglig kapacitet per kraftslag (A68 minus avbrotten i
+A77/A80) och planerat utbyte per granne (A09, med kapaciteten i A61) för ett dygn, normalt imorgon, jämfört med dygnet
+före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas bara 08:05, så `outages_updated`
+visar hur gamla de är.

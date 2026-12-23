@@ -6,6 +6,7 @@
 //! - `GET /api/v2/local/day`: a day's prices for every zone, compared with the history
 //! - `GET /api/v2/local/zones`: the state of every zone right now
 //! - `GET /api/v2/local/month`: a month's average for every zone, compared with earlier months
+//! - `GET /api/v2/local/outlook`: tomorrow's available capacity and scheduled exchange per zone
 //!
 //! Prices are EUR/MWh, power MW, times ms since the epoch.
 #![allow(clippy::result_large_err)]
@@ -845,6 +846,115 @@ pub async fn zones(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Res
             "nuclear": nuclear,
         }),
     )
+}
+
+// ---------------------------------------------------------------------------
+// Outlook
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v2/local/outlook[?day=YYYY-MM-DD][&area=SE3|country=sv]`: available generation
+/// capacity per production type and the scheduled exchange per neighbour, for a day in market
+/// time (default tomorrow), compared with the day before
+pub async fn outlook(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Response {
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let tz = market_tz();
+    let date = match q.day.as_deref().map(str::trim) {
+        None | Some("") => add_days(today(&tz), 1),
+        Some(d) => match d.parse::<Date>() {
+            Ok(d) => d,
+            Err(_) => return bad("Day must be YYYY-MM-DD"),
+        },
+    };
+    match outlook_zones(&st.app, sc, date).await {
+        Ok(v) => reply(StatusCode::OK, v),
+        Err(e) => failed(e),
+    }
+}
+
+async fn outlook_zones(
+    app: &crate::App,
+    sc: Option<(&'static Country, Option<&'static Area>)>,
+    date: Date,
+) -> anyhow::Result<Value> {
+    use crate::db::queries;
+    let tz = market_tz();
+    let half_open = |d: Date| {
+        let (from, last) = day_range(&tz, d);
+        (from, last + 1)
+    };
+    let (day, prev) = (half_open(date), half_open(add_days(date, -1)));
+    let plan = data::outlook_plan(app, prev.0, day.1).await?;
+    let country = sc.map(|s| s.0.id);
+    let (notices, groups, outages_updated) = app
+        .db
+        .run(move |c| {
+            Ok((
+                queries::outage_details(c, country, prev.0, day.1)?,
+                queries::psr_groups(c)?,
+                queries::last_successful_run(c, "outages")?,
+            ))
+        })
+        .await?;
+    // Outages are stored with the description of the production type
+    let groups: BTreeMap<&str, &str> = groups
+        .iter()
+        .map(|(psr, g)| (crate::entsoe::psr_type_description(psr), g.as_str()))
+        .collect();
+    let mut by_zone: BTreeMap<String, BTreeMap<String, Vec<&OutageDetail>>> = BTreeMap::new();
+    for o in &notices {
+        let group = o.psr_type.as_deref().and_then(|p| groups.get(p));
+        if let (Some(zone), Some(g)) = (outage_area(o), group) {
+            by_zone
+                .entry(zone)
+                .or_default()
+                .entry(g.to_string())
+                .or_default()
+                .push(o);
+        }
+    }
+    let mut out = vec![];
+    for c in COUNTRIES {
+        if sc.is_some_and(|s| s.0.id != c.id) {
+            continue;
+        }
+        for a in c.areas {
+            if sc.and_then(|s| s.1).is_some_and(|x| x.name != a.name) {
+                continue;
+            }
+            let installed = data::installed_area(app, a.name).await?;
+            let (year, by_type) = match installed.as_ref() {
+                Some((y, by)) => (Some(*y), by.as_slice()),
+                None => (None, &[][..]),
+            };
+            let none = BTreeMap::new();
+            let zone_notices = by_zone.get(a.name).unwrap_or(&none);
+            let capacity = crate::outlook::capacity(by_type, zone_notices, day, prev);
+            out.push(json!({
+                "area": a.name,
+                "long": a.long,
+                "country": c.id,
+                "capacity": (!capacity.is_empty()).then(|| json!({
+                    "installed_year": year,
+                    "by_type": capacity,
+                })),
+                "planned_flows": crate::outlook::planned(
+                    &plan, a.name, &neighbours(a.name), day, prev,
+                ),
+            }));
+        }
+    }
+    Ok(json!({
+        "status": "ok",
+        "day": date.to_string(),
+        "from": day.0,
+        "to": day.1,
+        "unit": { "power": "MW", "energy": "MWh" },
+        "outages_updated": outages_updated,
+        "data": out,
+    }))
 }
 
 /// How much of the installed wind and solar capacity produces now: `{"wind": {"now_mw",

@@ -1560,6 +1560,76 @@ async fn nuclear_card() {
 }
 
 #[tokio::test]
+async fn local_outlook() {
+    use crate::db::queries::PlanKind;
+    let app = test_app();
+    let tz = crate::timeutil::market_tz();
+    let date = crate::timeutil::add_days(today(&tz), 1);
+    let (start, last) = day_range(&tz, date);
+    {
+        let mut c = app.db.conn().unwrap();
+        let year = i64::from(today(&tz).year());
+        let installed = [("B14".to_string(), 7000.0), ("B19".into(), 4000.0)];
+        queries::upsert_installed(&mut c, "SE3", year - 1, &installed).unwrap();
+        let o = queries::NewOutage {
+            mrid: "DOC1".into(),
+            revision: Some(1),
+            doc_status: Some("A05".into()),
+            area: Some("SE3".into()),
+            start_date: Some(start),
+            end_date: Some(last + 1),
+            psr_name: Some("Forsmark 3".into()),
+            psr_type: Some("Nuclear".into()),
+            psr_nominal_power: Some(1200.0),
+            availability: vec![(start, last + 1, 200.0)],
+            ..Default::default()
+        };
+        queries::replace_outages(&mut c, "sv", &[o], start).unwrap();
+        let hours: Vec<_> = (start..last)
+            .step_by(3_600_000)
+            .map(|t| (t, "PT60M".to_string(), 900.0))
+            .collect();
+        queries::upsert_plan(&mut c, PlanKind::Schedule, "SE3", "FI", &hours).unwrap();
+        queries::upsert_plan(&mut c, PlanKind::Capacity, "SE3", "FI", &hours).unwrap();
+    }
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (s, v) = get_local("/api/v2/local/outlook?area=SE3").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["day"], date.to_string());
+    let z = &v["data"][0];
+    let nuclear = &z["capacity"]["by_type"]["nuclear"];
+    assert_eq!(nuclear["available_mw"], 6000.0, "{v}");
+    assert_eq!(nuclear["change_mw"], -1000.0);
+    assert_eq!(z["capacity"]["by_type"]["wind"]["available_pct"], 100.0);
+    let fi = &z["planned_flows"]["by_neighbour"]["FI"];
+    assert_eq!(fi["net_export_mw"], 900.0);
+    assert_eq!(fi["complete"], true);
+    assert_eq!(fi["export_capacity_mw"], 900.0);
+    assert!(fi["import_capacity_mw"].is_null());
+    let missing = z["planned_flows"]["missing"].as_array().unwrap();
+    assert!(missing.contains(&json!("SE4")) && !missing.contains(&json!("FI")));
+
+    // Every zone, also those without data
+    let (s, v) = get_local("/api/v2/local/outlook").await;
+    assert_eq!(s, StatusCode::OK);
+    let no2 = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|z| z["area"] == "NO2")
+        .unwrap();
+    assert!(no2["capacity"].is_null() && no2["planned_flows"].is_null());
+    let (s, _) = get_local("/api/v2/local/outlook?day=tomorrow").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn planned_flows_api() {
     use crate::db::queries::PlanKind;
     let app = test_app();
