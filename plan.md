@@ -1,7 +1,7 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 17 dec 2026 (2.15.0). Bygget, clippy och de 149 testerna är gröna. Den här versionen bygger på
-genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru samma dag.
+Uppdaterad 23 dec 2026 (2.16.0). Bygget, clippy och de 167 testerna är gröna. Den här versionen bygger på
+genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
 är tänkt att bli en egen PR. Numreringen behålls från tidigare versioner av planen, så att PR:er och commits som
@@ -154,7 +154,7 @@ månad; rättat i 2.15.0 (se nedan).
 dagen har när den saknar den begärda upplösningen, så månaden blir ett löpande snitt. `hourly` och `minimum` gör som
 förut.
 
-**Utblick för skribenten:** ny `/api/v2/local/outlook` med tillgänglig kapacitet per kraftslag (A68 minus avbrotten i
+**2.16.0 – utblick för skribenten (#116):** ny `/api/v2/local/outlook` med tillgänglig kapacitet per kraftslag (A68 minus avbrotten i
 A77/A80) och planerat utbyte per granne (A09, med kapaciteten i A61) för ett dygn, normalt imorgon, jämfört med dygnet
 före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas bara 08:05, så `outages_updated`
 visar hur gamla de är.
