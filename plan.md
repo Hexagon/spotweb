@@ -156,5 +156,5 @@ förut.
 
 **2.16.0 – utblick för skribenten (#116):** ny `/api/v2/local/outlook` med tillgänglig kapacitet per kraftslag (A68 minus avbrotten i
 A77/A80) och planerat utbyte per granne (A09, med kapaciteten i A61) för ett dygn, normalt imorgon, jämfört med dygnet
-före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas bara 08:05, så `outages_updated`
-visar hur gamla de är.
+före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas 08:05 och,
+från 2.16.0, även 14:10 så att de är färska när skribenten körs 15:16. `outages_updated` visar hur gamla de är.

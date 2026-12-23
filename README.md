@@ -85,7 +85,7 @@ Same timing as 1.x, in `SPOTWEB_SCHEDULE_TZ` (DST changes are handled):
 | `load`       | every hour at :05                                                 |
 | `production` | every hour at :50                                                 |
 | `flows`      | every hour at :25, half of the borders per run, so each border every second hour (two requests per border) |
-| `outages`    | 08:05                                                             |
+| `outages`    | 08:05, 14:10                                                      |
 | `schedules`  | 13:10 and 15:10, day-ahead scheduled exchanges and capacity for both directions of every border, today and tomorrow (skips what is complete) |
 | `reservoirs` | 10:35, the last eight weeks per zone (one request each); the first time a zone has data, its history since 2015 a year per request |
 | `forecasts`  | 10:20, 18:20 and 20:20, day-ahead forecasts of load (A65) and wind and solar (A69) per zone for today and tomorrow, a request each; a forecast stored up to the end of tomorrow is not asked for again. Kept 90 days |

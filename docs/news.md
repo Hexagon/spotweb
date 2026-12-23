@@ -134,7 +134,7 @@ days ahead; cancelled and withdrawn ones are left out. Newest publication first.
 after a time, for example since the last run.
 
 Outages stored before 2.10 have no zone and publication time; they get them the next time outages are fetched
-(daily 08:05). Until then `area` is only set for countries with one zone.
+(daily 08:05 and 14:10). Until then `area` is only set for countries with one zone.
 
 #### `GET /api/v2/local/zones[?area=SE3|country=sv]`
 
@@ -178,7 +178,7 @@ that is already stored (jobs `installed`, `outages` and `schedules`).
 It is what the owners have reported, not a production forecast: only larger units have to be reported, and wind and
 solar produce what the weather gives (use `forecast` for them). When a unit has several notices the largest one counts,
 and units reported both as production and as generation units are counted once. `outages_updated` is when outages were
-last fetched (daily 08:05), so an outage reported later that day is not included. The units are in
+last fetched (daily 08:05 and 14:10), so an outage reported after that is not included. The units are in
 `/api/v2/local/outages?from=...&to=...`.
 
 `planned_flows` is the day-ahead scheduled commercial exchange (A09), `null` until it has been fetched (after 13:10,
