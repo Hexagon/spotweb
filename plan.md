@@ -181,7 +181,9 @@ besvaras ur det som redan är laddat (#121). Nyhetslänkarna i `/sitemap.xml` ca
 när en nyhet läggs till eller tas bort) i stället för en fråga per land vid varje hämtning, och rate limitern går
 igenom alla klienter högst en gång per sekund när tabellen är full, inte vid varje anrop (#123). Den lokala
 nyhetstjänsten kräver `SPOTWEB_NEWS_TOKEN` på minst 16 tecken för alla skrivningar och allt under `/api/v2/local/`;
-utan den startar sajten som vanligt men nyhetstjänsten svarar 503 (#124).
+utan den startar sajten som vanligt men nyhetstjänsten svarar 503 (#124). `/api/v2/status` visar bara vilken sorts
+fel ett jobb fick (`failed: timeout`, `upstream_timeout`, `rate_limited`, `unauthorized`, `connection`, `http_5xx`
+…), aldrig feltexten, som finns i loggen och i tabellen `job_run` (#125).
 
 **Väder för skribenten (efter 2.16.0, ej släppt):** nytt jobb `weather` (var tredje timme) hämtar MET Norways prognos
 (Locationforecast 2.0, CC BY 4.0) för 1–6 orter per område, cirka 80 anrop per körning, och sparar timmar (`weather`, 45

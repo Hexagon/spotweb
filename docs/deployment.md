@@ -229,8 +229,11 @@ Everything except the database can be re-created, and even the database can be r
 - `GET /api/v2/status` has the same verdict as `healthy` and `problems`, the newest price/generation/load timestamps and
   the last run of each job. Also alert if a job keeps reporting `"status": "failed"`.
   Each job run has a `status`: `ok`, `partial` (finished, but some areas failed; they are listed in `failures` with the
-  reason), `failed`, `running` or `interrupted` (the server stopped or restarted during the run; it runs again at the
-  next scheduled time). `ok` stays `true` for `partial` runs, for compatibility with 2.0.0, and is `false` for
+  kind of error), `failed`, `running` or `interrupted` (the server stopped or restarted during the run; it runs again at
+  the next scheduled time). The status is public, so it only says what kind of error it was, as `failed: <kind>` in
+  `message` and as `error` in `failures`: `timeout`, `upstream_timeout` (599), `rate_limited`, `unauthorized`,
+  `no_token`, `connection`, `http_5xx`, `http_4xx`, `panic` or `other`. The text of the error is in the log (`job
+  failed`, `request failed`) and in the `job_run` table. `ok` stays `true` for `partial` runs, for compatibility with 2.0.0, and is `false` for
   `interrupted` runs. On shutdown spotweb waits up to `SPOTWEB_SHUTDOWN_GRACE_SECS` (15) for running jobs; keep
   systemd's `TimeoutStopSec` above that. A run that panics is recorded as `failed`.
 - Each ENTSO-e request is retried twice after 15 s on timeouts, connection errors and 5xx (60 s on 429/503). HTTP 599
