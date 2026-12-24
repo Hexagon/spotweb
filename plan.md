@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 194 testerna är gröna. Den här versionen bygger på
+Uppdaterad 24 dec 2026 (2.17.0). Bygget, clippy och de 197 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -58,11 +58,11 @@ Inget kvar just nu (punkt 54 är klar i 2.15.0, se Klart).
 - **Delning av kartan (57):** hur förhandsbilden `/og/map.png` ser ut i Facebook, LinkedIn, X, WhatsApp och Slack
   (Facebook Sharing Debugger, LinkedIn Post Inspector), att delningsmenyn med bild fungerar i Safari på iPhone, och
   delningar per kanal i statistiken (`utm_campaign=map`).
-- **Väder (ej släppt än):** kontrollera efter första körningen av `weather` att MET Norway svarar för alla punkter
+- **Väder (från 2.17.0):** kontrollera efter första körningen av `weather` att MET Norway svarar för alla punkter
   (ingen 403, alltså att `User-Agent` godtas), att `/api/v2/local/weather` har hela dygn för imorgon i alla områden,
   och hur långt fram timvärdena räcker innan stegen blir sex timmar. Testerna bygger på en handskriven fixtur i
   MET:s dokumenterade format, inte på ett riktigt svar.
-- **Avbrott i överföringsnätet (ej släppt än):** kontrollera efter första körningen av `transmission` (06:15) hur
+- **Avbrott i överföringsnätet (från 2.17.0):** kontrollera efter första körningen av `transmission` (06:15) hur
   lång tid den tar (150 anrop à 15–40 s, gräns 3 600 s) och hur många riktningar som misslyckas, att
   `/api/v2/local/transmission` visar rimliga värden för t.ex. NO2–DE-LU och SE4–DE-LU, och om `scheduled` avslöjar
   notiser som inte stämmer (SE4→DE-LU stod på 0 MW hela januari när formatet undersöktes). Inget oplanerat avbrott
@@ -169,7 +169,7 @@ A77/A80) och planerat utbyte per granne (A09, med kapaciteten i A61) för ett dy
 före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas 08:05 och,
 från 2.16.0, även 14:10 så att de är färska när skribenten körs 15:16. `outages_updated` visar hur gamla de är.
 
-**Efter 2.16.0 – härdning efter genomgång 24 dec:** cachen har en gräns i byte per realm (32 MiB, nycklar och
+**2.17.0 – härdning efter genomgång 24 dec (#118, #132, #134, #138, #139):** cachen har en gräns i byte per realm (32 MiB, nycklar och
 viktade värden) utöver gränsen på 5 000 poster, och för stora värden lagras inte. `interval` måste vara en upplösning
 (`PT15M`, `PT60M`, …) eller `auto`, annars 400. `/api/v2/news` godtar bara kända länder och riktiga datum, och äldre
 sidor (`before`) och enskilda dagar läses utan cache. `/news/{id}` slår bara upp sådant som kan vara ett id.
@@ -185,7 +185,7 @@ utan den startar sajten som vanligt men nyhetstjänsten svarar 503 (#124). `/api
 fel ett jobb fick (`failed: timeout`, `upstream_timeout`, `rate_limited`, `unauthorized`, `connection`, `http_5xx`
 …), aldrig feltexten, som finns i loggen och i tabellen `job_run` (#125).
 
-**Väder för skribenten (efter 2.16.0, ej släppt):** nytt jobb `weather` (var tredje timme) hämtar MET Norways prognos
+**2.17.0 – väder för skribenten (#133):** nytt jobb `weather` (var tredje timme) hämtar MET Norways prognos
 (Locationforecast 2.0, CC BY 4.0) för 1–6 orter per område, cirka 80 anrop per körning, och sparar timmar (`weather`, 45
 dagar) och en sammanfattning per lokalt dygn (`weather_day`, sparas för gott). Ny `/api/v2/local/weather`: temperatur,
 vind, nederbörd och moln för ett dygn, cirka nio dygn framåt och jämfört med dygnen före (kallaste/varmaste sedan).
@@ -193,7 +193,7 @@ Första källan som inte är ENTSO-e eller ECB: skribenten måste ange MET Norwa
 eller `SPOTWEB_WEATHER_CONTACT`, men ingen ENTSO-e-token. MET valdes i stället för Open-Meteo, vars fria nivå inte
 får användas på en sajt med annonser.
 
-**Avbrott i överföringsnätet för skribenten (efter 2.16.0, ej släppt):** nytt jobb `transmission` (06:15 och 11:15)
+**2.17.0 – avbrott i överföringsnätet för skribenten (#136):** nytt jobb `transmission` (06:15 och 11:15)
 hämtar ENTSO-e A78 för båda riktningarna av varje gräns, från igår till 15 dagar framåt, och sparar aktiva notiser
 (`transmission_outage`, 120 dagar; makulerade tas bort). Ny `/api/v2/local/transmission`: per område och riktning vad
 som är ur drift ett dygn och de 14 dagarna efter, med kapaciteten som enligt notiserna finns kvar. Notiserna anger
@@ -201,7 +201,7 @@ kvarvarande kapacitet, inte bortfall eller normalvärde, så svaret jämför med
 dagar och med den planerade handeln (A09): planerar marknaden mer än notisen säger finns, ska notisen inte bli en
 nyhet. Fixturskriptet fick samtidigt en rättning (`-42 days` efter ett klockslag tolkas som tidszon av nyare `date`).
 
-**Året för skribenten (efter 2.16.0, ej släppt):** ny `/api/v2/local/year` med årets snitt per område hittills, mot
+**2.17.0 – året för skribenten (#135):** ny `/api/v2/local/year` med årets snitt per område hittills, mot
 förra året (hela året och samma dagar), högsta/lägsta år sedan, billigaste och dyraste dag och månad, månadernas
 snitt och antal dagar med negativa priser. Tänkt för årskrönikor vid årsskiftet och för "året hittills" under året.
 Bygger på samma historik som månads- och dagsjämförelserna.
