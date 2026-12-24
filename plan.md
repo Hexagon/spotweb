@@ -165,3 +165,6 @@ viktade värden) utöver gränsen på 5 000 poster, och för stora värden lagra
 sidor (`before`) och enskilda dagar läses utan cache. `/news/{id}` slår bara upp sådant som kan vara ett id.
 `/api/v2/month` godtar månader från historikens start till innevarande månad. Maskeringen av hemligheter i loggen
 tålde inte flerbytestecken direkt efter ett nyckelord (`token=åäö`) och fick då loggraden att krascha; rättat.
+Jämförelserna i `/api/v2/month`, `/api/v2/local/month` och `/api/v2/local/day` läser en gemensam historik per område
+(till och med i övermorgon) i stället för en egen per efterfrågad månad eller dag, så äldre månader och dagar
+besvaras ur det som redan är laddat (#121).

@@ -235,20 +235,23 @@ pub struct DayStat {
     pub max: f64,
 }
 
-async fn history(
-    app: &crate::App,
-    c: &Country,
-    a: &Area,
-    last: Date,
-) -> anyhow::Result<Vec<DayStat>> {
+/// End (ms) of the range the comparisons load: the end of the day after tomorrow, past the
+/// last day-ahead prices there can be. It does not depend on the day or month asked for, so
+/// every request for a zone shares the same cached history; the comparisons pick out the
+/// days and months they need.
+fn history_end(tz: &jiff::tz::TimeZone) -> i64 {
+    day_range(tz, add_days(today(tz), 2)).1
+}
+
+/// Every stored day of a zone, from the start of the history
+async fn history(app: &crate::App, c: &Country, a: &Area) -> anyhow::Result<Vec<DayStat>> {
     let tz = c.timezone();
     let from = day_range(&tz, app.cfg.history_start).0;
-    let to = day_range(&tz, last).1;
     let rows = data::spot_grouped(
         app,
         a.name,
         from,
-        to,
+        history_end(&tz),
         Grouping::Daily,
         &IntervalMode::Prefer(c.interval.into()),
         tz.clone(),
@@ -382,7 +385,7 @@ async fn zone_day(
         return Ok(None);
     }
     let covered: i64 = rows.iter().map(|r| r.2).sum();
-    let hist = history(app, c, a, date).await?;
+    let hist = history(app, c, a).await?;
     let Some(day) = hist.iter().find(|d| d.date == date).copied() else {
         return Ok(None);
     };
@@ -522,7 +525,7 @@ fn mean(v: &[f64]) -> Option<f64> {
 
 /// How a month compares with the months before it (`months`: first day and average of each
 /// month, in order) and, day by day, with the same days of the month before (`days`: the
-/// stored days up to the end of the month)
+/// stored days, of which those of the two months are used)
 pub fn compare_month(months: &[(Date, f64)], days: &[DayStat], month: Date) -> Option<Value> {
     let &(_, avg) = months.iter().find(|m| m.0 == month)?;
     let before: Vec<(Date, f64)> = months.iter().filter(|m| m.0 < month).copied().collect();
@@ -579,14 +582,12 @@ async fn zone_month(
     month: Date,
 ) -> anyhow::Result<Option<Value>> {
     let tz = c.timezone();
-    let next = month.checked_add(1.month())?;
     let from = day_range(&tz, app.cfg.history_start).0;
-    let to = day_range(&tz, add_days(next, -1)).1;
     let rows = data::spot_grouped(
         app,
         a.name,
         from,
-        to,
+        history_end(&tz),
         Grouping::Monthly,
         &IntervalMode::Prefer(c.interval.into()),
         tz.clone(),
@@ -597,7 +598,7 @@ async fn zone_month(
         .iter()
         .filter_map(|r| Some((local_date(&tz, r.time?).first_of_month(), r.price)))
         .collect();
-    let days = history(app, c, a, add_days(next, -1)).await?;
+    let days = history(app, c, a).await?;
     let Some(mut v) = compare_month(&months, &days, month) else {
         return Ok(None);
     };

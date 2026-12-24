@@ -230,6 +230,17 @@ impl Cache {
         Ok(value)
     }
 
+    /// Entries in all realms, to check that requests share them
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .realms
+            .values()
+            .map(|r| r.entries.len())
+            .sum()
+    }
+
     pub fn invalidate(&self, realm: &str) {
         let mut guard = self.inner.lock();
         if let Some(r) = guard.realms.get_mut(realm) {
