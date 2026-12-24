@@ -2284,3 +2284,59 @@ async fn request_parameters_that_become_cache_keys_are_checked() {
         assert_eq!(s, status, "{month}: {body}");
     }
 }
+
+#[tokio::test]
+async fn month_comparisons_share_one_history() {
+    use jiff::ToSpan;
+    let tz = crate::timeutil::stockholm();
+    let this = today(&tz).first_of_month();
+    let prev = this.checked_sub(1.month()).unwrap();
+    let older = this.checked_sub(2.months()).unwrap();
+    let seeded = || {
+        let app = test_app();
+        let mut c = app.db.conn().unwrap();
+        let mut rows = vec![];
+        for (month, price) in [(prev, 100.0), (older, 20.0)] {
+            for day in [9, 10] {
+                let (s, e) = day_range(&tz, month.checked_add((day - 1).days()).unwrap());
+                let mut t = s;
+                while t <= e {
+                    rows.push((t, "PT15M".to_string(), price + day as f64));
+                    t += 900_000;
+                }
+            }
+        }
+        queries::upsert_spot(&mut c, "sv", "SE1", &rows).unwrap();
+        drop(c);
+        app
+    };
+    let uri =
+        |m: jiff::civil::Date| format!("/api/v2/month?area=SE1&month={}", m.strftime("%Y-%m"));
+
+    // Asked first or after other months, a month gets the same answer
+    let cold = seeded();
+    let (s, cold_prev, _) = get(&cold, &uri(prev)).await;
+    assert_eq!(s, StatusCode::OK, "{cold_prev}");
+    let v: Value = serde_json::from_str(&cold_prev).unwrap();
+    let z = &v["data"][0];
+    assert!(z["days"].as_i64().unwrap() >= 2, "{cold_prev}");
+    assert_eq!(z["prev_month"]["avg"], 29.5, "{cold_prev}");
+    assert!(z["cheapest_day"]["avg"].as_f64().unwrap() <= 109.0);
+
+    let app = seeded();
+    let (s, body, _) = get(&app, &uri(this)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let entries = app.cache.len();
+    let (_, warm_prev, _) = get(&app, &uri(prev)).await;
+    assert_eq!(warm_prev, cold_prev);
+    let (s, body, _) = get(&app, &uri(older)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["data"][0]["avg"], 29.5, "{body}");
+    assert_eq!(v["data"][0]["days"], 2, "{body}");
+    assert_eq!(
+        app.cache.len(),
+        entries,
+        "other months are answered from the history that is already loaded"
+    );
+}
