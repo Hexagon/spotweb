@@ -11,6 +11,10 @@ use crate::timeutil::{day_range, today};
 use crate::{App, Config};
 
 fn test_app() -> App {
+    test_app_with_news_token(Some("test-token-0123456789"))
+}
+
+fn test_app_with_news_token(news_token: Option<&str>) -> App {
     let db = Db::open_memory();
     let cfg = Config {
         public_url: Some("https://example.test".into()),
@@ -23,7 +27,7 @@ fn test_app() -> App {
         api_rate_limit: None,
         trusted_proxies: vec![],
         news_bind: None,
-        news_token: Some("test-token-0123456789".into()),
+        news_token: news_token.map(Into::into),
     };
     let app = App::new(db, cfg).unwrap();
     // Seed: SE1 today + tomorrow at 15 minutes, exchange rates
@@ -2080,6 +2084,52 @@ async fn send(
     let status = res.status();
     let body = res.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8_lossy(&body).to_string())
+}
+
+#[tokio::test]
+async fn news_service_is_closed_without_a_token() {
+    let item = r#"{"slug": "elpris-vinter", "country": "sv", "importance": 2,
+        "texts": {"sv": {"title": "Elpriset i vinter", "paragraphs": ["Text."]}}}"#;
+    // No token, or one too short to be a secret: nothing is let in, with or without a token
+    for (configured, given) in [
+        (None, None),
+        (None, Some("test-token-0123456789")),
+        (Some("short"), Some("short")),
+        (Some("123456789012345"), Some("123456789012345")),
+    ] {
+        let app = test_app_with_news_token(configured);
+        let local = || super::news_router(app.clone());
+        for (method, uri, body) in [
+            ("POST", "/api/v2/news", item),
+            ("POST", "/api/v2/news?dry_run=1", item),
+            ("DELETE", "/api/v2/news/2026-01-01-elpris-vinter", ""),
+            ("GET", "/api/v2/local/zones", ""),
+            ("GET", "/api/v2/local/weather", ""),
+        ] {
+            let (s, body) = send(local(), method, uri, given, body).await;
+            assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+            assert!(body.contains("SPOTWEB_NEWS_TOKEN"), "{body}");
+        }
+        let (_, body, _) = get(&app, "/api/v2/news?country=sv&lang=sv").await;
+        assert!(!body.contains("elpris-vinter"), "nothing was stored");
+        // The public site is not affected
+        let (s, _, _) = get(&app, "/").await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    // Sixteen characters is enough, and then the token decides
+    let app = test_app_with_news_token(Some("1234567890123456"));
+    let local = || super::news_router(app.clone());
+    let (s, _) = send(local(), "GET", "/api/v2/local/zones", None, "").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = send(
+        local(),
+        "GET",
+        "/api/v2/local/zones",
+        Some("1234567890123456"),
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
 }
 
 #[tokio::test]

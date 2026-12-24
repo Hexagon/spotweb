@@ -73,7 +73,7 @@ spotweb back-fills prices since 2021, which takes a while (ENTSO-e is queried po
 | `SPOTWEB_TRUSTED_PROXIES`  | –                        | Proxies (IPs or CIDRs, comma separated) whose `X-Forwarded-For`/`X-Real-IP` give the client IP, e.g. `127.0.0.1,::1` |
 | `SPOTWEB_SHUTDOWN_GRACE_SECS` | `15`                 | On shutdown, wait this long for running jobs before interrupting them |
 | `SPOTWEB_NEWS_BIND`        | –                        | Loopback address (e.g. `127.0.0.1:6001`) of the local news service, where news can be pushed; off when unset |
-| `SPOTWEB_NEWS_TOKEN`       | –                        | Bearer token the local news service also requires               |
+| `SPOTWEB_NEWS_TOKEN`       | –                        | Bearer token the local news service requires (at least 16 characters); without it the service answers 503 |
 | `RUST_LOG`                 | `spotweb=info,warn`      | Log filter, `--debug` for verbose logs                          |
 
 ### Schedule
