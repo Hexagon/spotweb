@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 23 dec 2026 (2.16.0). Bygget, clippy och de 167 testerna är gröna. Den här versionen bygger på
+Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 181 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -58,6 +58,10 @@ Inget kvar just nu (punkt 54 är klar i 2.15.0, se Klart).
 - **Delning av kartan (57):** hur förhandsbilden `/og/map.png` ser ut i Facebook, LinkedIn, X, WhatsApp och Slack
   (Facebook Sharing Debugger, LinkedIn Post Inspector), att delningsmenyn med bild fungerar i Safari på iPhone, och
   delningar per kanal i statistiken (`utm_campaign=map`).
+- **Väder (ej släppt än):** kontrollera efter första körningen av `weather` att MET Norway svarar för alla punkter
+  (ingen 403, alltså att `User-Agent` godtas), att `/api/v2/local/weather` har hela dygn för imorgon i alla områden,
+  och hur långt fram timvärdena räcker innan stegen blir sex timmar. Testerna bygger på en handskriven fixtur i
+  MET:s dokumenterade format, inte på ett riktigt svar.
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -168,3 +172,11 @@ tålde inte flerbytestecken direkt efter ett nyckelord (`token=åäö`) och fick
 Jämförelserna i `/api/v2/month`, `/api/v2/local/month` och `/api/v2/local/day` läser en gemensam historik per område
 (till och med i övermorgon) i stället för en egen per efterfrågad månad eller dag, så äldre månader och dagar
 besvaras ur det som redan är laddat (#121).
+
+**Väder för skribenten (efter 2.16.0, ej släppt):** nytt jobb `weather` (var tredje timme) hämtar MET Norways prognos
+(Locationforecast 2.0, CC BY 4.0) för 1–6 orter per område, cirka 80 anrop per körning, och sparar timmar (`weather`, 45
+dagar) och en sammanfattning per lokalt dygn (`weather_day`, sparas för gott). Ny `/api/v2/local/weather`: temperatur,
+vind, nederbörd och moln för ett dygn, cirka nio dygn framåt och jämfört med dygnen före (kallaste/varmaste sedan).
+Första källan som inte är ENTSO-e eller ECB: skribenten måste ange MET Norway som källa. Kräver `SPOTWEB_PUBLIC_URL`
+eller `SPOTWEB_WEATHER_CONTACT`, men ingen ENTSO-e-token. MET valdes i stället för Open-Meteo, vars fria nivå inte
+får användas på en sajt med annonser.
