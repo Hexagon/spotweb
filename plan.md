@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 181 testerna är gröna. Den här versionen bygger på
+Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 183 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -180,3 +180,8 @@ vind, nederbörd och moln för ett dygn, cirka nio dygn framåt och jämfört me
 Första källan som inte är ENTSO-e eller ECB: skribenten måste ange MET Norway som källa. Kräver `SPOTWEB_PUBLIC_URL`
 eller `SPOTWEB_WEATHER_CONTACT`, men ingen ENTSO-e-token. MET valdes i stället för Open-Meteo, vars fria nivå inte
 får användas på en sajt med annonser.
+
+**Året för skribenten (efter 2.16.0, ej släppt):** ny `/api/v2/local/year` med årets snitt per område hittills, mot
+förra året (hela året och samma dagar), högsta/lägsta år sedan, billigaste och dyraste dag och månad, månadernas
+snitt och antal dagar med negativa priser. Tänkt för årskrönikor vid årsskiftet och för "året hittills" under året.
+Bygger på samma historik som månads- och dagsjämförelserna.

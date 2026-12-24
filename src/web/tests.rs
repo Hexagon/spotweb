@@ -1630,6 +1630,46 @@ async fn local_outlook() {
 }
 
 #[tokio::test]
+async fn local_year() {
+    let app = test_app();
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    // SE1 has prices for yesterday, today and tomorrow; today is in this year
+    let (s, v) = get_local("/api/v2/local/year?area=SE1").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let this_year = today(&crate::timeutil::market_tz()).year();
+    assert_eq!(v["year"], this_year);
+    assert_eq!(v["unit"], "EUR/MWh");
+    let z = &v["data"][0];
+    assert_eq!((&z["area"], &z["country"]), (&json!("SE1"), &json!("sv")));
+    assert!(z["days"].as_u64().unwrap() >= 1, "{z}");
+    assert!(z["avg"].as_f64().is_some() && z["priciest_day"]["avg"].as_f64().is_some());
+    assert!(!z["months"].as_array().unwrap().is_empty());
+    assert_eq!(z["negative_days"], 0);
+    assert_eq!(v["overview"]["cheapest"]["area"], "SE1");
+    // Zones without prices are left out
+    let (_, v) = get_local("/api/v2/local/year").await;
+    assert_eq!(v["overview"]["zones"], 1);
+    for bad in [
+        "/api/v2/local/year?year=1999",
+        "/api/v2/local/year?year=9999",
+        "/api/v2/local/year?year=this",
+        "/api/v2/local/year?area=XX",
+    ] {
+        let (s, _) = get_local(bad).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Not on the public port
+    let (s, _, _) = get(&app, "/api/v2/local/year").await;
+    assert_ne!(s, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn local_weather() {
     use crate::weather::Day;
     let app = test_app();
