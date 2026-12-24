@@ -152,8 +152,22 @@ pub struct Config {
     /// Local address of the news service (`SPOTWEB_NEWS_BIND`, loopback only), where news can be
     /// loaded with `POST /api/v2/news`. Not started when unset; never on the public port.
     pub news_bind: Option<SocketAddr>,
-    /// Optional bearer token the news service also requires (`SPOTWEB_NEWS_TOKEN`)
+    /// Bearer token the news service requires (`SPOTWEB_NEWS_TOKEN`). Use
+    /// [`Config::usable_news_token`]: a missing or too short token closes the service.
     pub news_token: Option<String>,
+}
+
+/// Shortest `SPOTWEB_NEWS_TOKEN` the local news service accepts
+pub const NEWS_TOKEN_MIN: usize = 16;
+
+impl Config {
+    /// The news token, when it is long enough to be one. Without it the local news service
+    /// answers every write and every `/api/v2/local/` request with 503.
+    pub fn usable_news_token(&self) -> Option<&str> {
+        self.news_token
+            .as_deref()
+            .filter(|t| t.len() >= NEWS_TOKEN_MIN)
+    }
 }
 
 fn env_opt(name: &str) -> Option<String> {
@@ -394,7 +408,16 @@ async fn serve(app: App, args: ServeArgs) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("binding news service {news_addr}"))?;
         let router = web::news_router(app.clone());
-        tracing::info!(%news_addr, token = app.cfg.news_token.is_some(), "local news service listening");
+        if app.cfg.usable_news_token().is_some() {
+            tracing::info!(%news_addr, "local news service listening");
+        } else {
+            // The site itself must not go down for this, so it is not an error at startup
+            tracing::error!(
+                %news_addr,
+                "SPOTWEB_NEWS_TOKEN is not set or shorter than {NEWS_TOKEN_MIN} characters: \
+                 the local news service refuses every request until it is"
+            );
+        }
         tokio::spawn(async move {
             if let Err(e) = axum::serve(news_listener, router)
                 .with_graceful_shutdown(shutdown_signal())

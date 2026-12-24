@@ -660,26 +660,38 @@ pub async fn api_list(State(st): State<WebState>, Query(q): Query<ApiQuery>) -> 
     )
 }
 
-/// Whether the request carries the news token (`Authorization: Bearer …`) when one is set,
-/// compared in constant time
-pub(super) fn authorized(st: &WebState, headers: &HeaderMap) -> bool {
-    let Some(token) = st.app.cfg.news_token.as_deref() else {
-        // Only reachable on loopback; without a token every local client may write
-        return true;
+/// Why a request to the local news service is refused
+pub(super) const NO_TOKEN_SET: &str =
+    "the news service is closed: SPOTWEB_NEWS_TOKEN is not set or too short";
+pub(super) const BAD_TOKEN: &str = "missing or wrong token";
+
+/// Checks the news token of a request (`Authorization: Bearer …`), compared in constant time.
+/// Loopback is not a boundary on a machine that runs other things, so without a token of at
+/// least [`crate::NEWS_TOKEN_MIN`] characters in the configuration every request is refused.
+pub(super) fn check_token(
+    st: &WebState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, &'static str)> {
+    let Some(token) = st.app.cfg.usable_news_token() else {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, NO_TOKEN_SET));
     };
-    let Some(given) = headers
+    let given = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    else {
-        return false;
-    };
-    given.len() == token.len()
-        && given
-            .bytes()
-            .zip(token.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let same = given.is_some_and(|given| {
+        given.len() == token.len()
+            && given
+                .bytes()
+                .zip(token.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0
+    });
+    if same {
+        Ok(())
+    } else {
+        Err((StatusCode::UNAUTHORIZED, BAD_TOKEN))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -696,8 +708,8 @@ pub async fn api_push(
     Query(q): Query<PushQuery>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !authorized(&st, &headers) {
-        return api_err(StatusCode::UNAUTHORIZED, "missing or wrong token");
+    if let Err((status, why)) = check_token(&st, &headers) {
+        return api_err(status, why);
     }
     let pushed: news::PushedItem = match serde_json::from_slice(&body) {
         Ok(p) => p,
@@ -761,8 +773,8 @@ pub async fn api_delete(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !authorized(&st, &headers) {
-        return api_err(StatusCode::UNAUTHORIZED, "missing or wrong token");
+    if let Err((status, why)) = check_token(&st, &headers) {
+        return api_err(status, why);
     }
     let res = st
         .app

@@ -55,19 +55,12 @@ fn failed(e: anyhow::Error) -> Response {
     )
 }
 
-/// Requires the news token on every local route when one is set
+/// Requires the news token on every local route
 pub async fn require_token(State(st): State<WebState>, req: Request, next: Next) -> Response {
-    if !super::news::authorized(&st, req.headers()) {
-        return bad_token();
+    if let Err((status, why)) = super::news::check_token(&st, req.headers()) {
+        return reply(status, json!({ "status": "error", "details": why }));
     }
     next.run(req).await
-}
-
-fn bad_token() -> Response {
-    reply(
-        StatusCode::UNAUTHORIZED,
-        json!({ "status": "error", "details": "missing or wrong token" }),
-    )
 }
 
 fn r3(v: f64) -> f64 {

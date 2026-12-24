@@ -179,7 +179,9 @@ Jämförelserna i `/api/v2/month`, `/api/v2/local/month` och `/api/v2/local/day`
 (till och med i övermorgon) i stället för en egen per efterfrågad månad eller dag, så äldre månader och dagar
 besvaras ur det som redan är laddat (#121). Nyhetslänkarna i `/sitemap.xml` cachas i tio minuter (realm `news`, töms
 när en nyhet läggs till eller tas bort) i stället för en fråga per land vid varje hämtning, och rate limitern går
-igenom alla klienter högst en gång per sekund när tabellen är full, inte vid varje anrop (#123).
+igenom alla klienter högst en gång per sekund när tabellen är full, inte vid varje anrop (#123). Den lokala
+nyhetstjänsten kräver `SPOTWEB_NEWS_TOKEN` på minst 16 tecken för alla skrivningar och allt under `/api/v2/local/`;
+utan den startar sajten som vanligt men nyhetstjänsten svarar 503 (#124).
 
 **Väder för skribenten (efter 2.16.0, ej släppt):** nytt jobb `weather` (var tredje timme) hämtar MET Norways prognos
 (Locationforecast 2.0, CC BY 4.0) för 1–6 orter per område, cirka 80 anrop per körning, och sparar timmar (`weather`, 45

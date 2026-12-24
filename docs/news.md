@@ -24,11 +24,17 @@ language gets `noindex, follow`.
 
 News can only be loaded on the server itself. Set `SPOTWEB_NEWS_BIND` to a loopback address and spotweb starts a
 second, local listener there with the write routes. Other addresses are refused at startup, and the public port has
-no write routes at all. With `SPOTWEB_NEWS_TOKEN` set, requests also need `Authorization: Bearer <token>`.
+no write routes at all.
+
+Every write, and everything under `/api/v2/local/`, needs `Authorization: Bearer <token>` with the token in
+`SPOTWEB_NEWS_TOKEN` (at least 16 characters, for example from `openssl rand -hex 32`). Loopback alone is not
+enough: any process of any user on the machine can reach it. Without a token, or with a shorter one, the site
+starts as usual but the news service answers `503` and says so in the log. Keep the token where only spotweb and
+the writer's user can read it.
 
 ```sh
 SPOTWEB_NEWS_BIND=127.0.0.1:6001
-SPOTWEB_NEWS_TOKEN=some-long-random-string   # optional
+SPOTWEB_NEWS_TOKEN=some-long-random-string
 ```
 
 ### `POST /api/v2/news` (local service)
@@ -106,7 +112,7 @@ Everything is from ENTSO-E and ECB except the weather (`/api/v2/local/weather`),
 to be credited to them in a text that uses it.
 
 The local news service also has a closed API under `/api/v2/local/` with views of the same data that are easier to
-write from. It is only served there (never on the public port) and needs the token when `SPOTWEB_NEWS_TOKEN` is set.
+write from. It is only served there (never on the public port) and needs the token in `SPOTWEB_NEWS_TOKEN`.
 Prices are EUR/MWh, power MW, times ms since the epoch. Bad parameters (an unknown zone, a bad date) give `400`.
 
 #### `GET /api/v2/local/day[?day=YYYY-MM-DD][&area=SE3|country=sv]`
