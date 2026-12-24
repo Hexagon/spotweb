@@ -2180,3 +2180,107 @@ async fn status_never_shows_secrets() {
     assert!(jobs.len() > leaks.len(), "{body}");
     assert!(body.contains("https://web-api.tp.entsoe.eu/api)"), "{body}");
 }
+
+#[tokio::test]
+async fn request_parameters_that_become_cache_keys_are_checked() {
+    let app = test_app();
+    let d = today(&crate::timeutil::stockholm());
+    // `interval` is a resolution or `auto`, in any case
+    for iv in ["PT15M", "pt60m", "auto", "PT1H"] {
+        for uri in [
+            format!("/api/v2/spot?period=hourly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/hass?area=SE1&currency=SEK&interval={iv}"),
+            format!("/api/v2/cheapest?area=SE1&hours=1&interval={iv}"),
+        ] {
+            let (s, body, _) = get(&app, &uri).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        }
+    }
+    let long = "x".repeat(2000);
+    for iv in ["PT15M%20x", "PT-15M", "PT15M;", "åäö", long.as_str()] {
+        for uri in [
+            format!("/api/v2/spot?period=hourly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/spot?period=monthly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/hass?area=SE1&currency=SEK&interval={iv}"),
+            format!("/api/v2/cheapest?area=SE1&hours=1&interval={iv}"),
+        ] {
+            let (s, body, _) = get(&app, &uri).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}");
+            assert!(body.contains("Interval not valid"), "{body}");
+        }
+    }
+
+    // News: known countries and real days only
+    let (s, body) = send(
+        super::news_router(app.clone()),
+        "POST",
+        "/api/v2/news",
+        Some("test-token-0123456789"),
+        r#"{"slug":"checked-params","day":"2026-11-20","country":"sv","published":1000,
+            "texts":{"en":{"title":"Checked","paragraphs":["Text."]}}}"#,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    for (uri, found) in [
+        ("/api/v2/news", true),
+        ("/api/v2/news?country=sv", true),
+        (
+            "/api/v2/news?country=SV&day=2026-11-20&min_importance=-5",
+            true,
+        ),
+        ("/api/v2/news?day=2026-11-21", false),
+        ("/api/v2/news?country=", false),
+        ("/api/v2/news?country=no", false),
+        ("/api/v2/news?min_importance=99", false),
+        ("/api/v2/news?before=1000", false),
+        ("/api/v2/news?before=1001", true),
+    ] {
+        let (s, body, _) = get(&app, uri).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(body.contains("checked-params"), found, "{uri}: {body}");
+    }
+    for uri in [
+        "/api/v2/news?country=xx",
+        "/api/v2/news?country=sweden",
+        "/api/v2/news?day=yesterday",
+        "/api/v2/news?day=2026-13-01",
+    ] {
+        let (s, body, _) = get(&app, uri).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+
+    // A news page is only looked up for something that can be an id
+    let (s, _, _) = get(&app, "/news/2026-11-20-checked-params").await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = get(&app, "/news/2026-11-20-CHECKED-params").await;
+    assert_eq!(s, StatusCode::OK, "ids are matched in lowercase");
+    for id in [
+        "2026-11-20-no-such-item",
+        "x",
+        "a_b_c_d_e",
+        &"a".repeat(101),
+    ] {
+        let (s, _, _) = get(&app, &format!("/news/{id}")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{id}");
+    }
+    // Older pages of a list are read without the cache and still work
+    let (s, body, _) = get(&app, "/news/sv?before=1001&all_langs=1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Checked"), "{body}");
+    let (s, body, _) = get(&app, "/news/sv?before=1000&all_langs=1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!body.contains("Checked"), "{body}");
+
+    // Months: from the start of the history to this month
+    let this = d.strftime("%Y-%m").to_string();
+    for (month, status) in [
+        (this.as_str(), StatusCode::OK),
+        ("2021-01", StatusCode::OK),
+        ("2020-12", StatusCode::BAD_REQUEST),
+        ("0000-01", StatusCode::BAD_REQUEST),
+        ("9999-12", StatusCode::BAD_REQUEST),
+    ] {
+        let (s, body, _) = get(&app, &format!("/api/v2/month?area=SE1&month={month}")).await;
+        assert_eq!(s, status, "{month}: {body}");
+    }
+}

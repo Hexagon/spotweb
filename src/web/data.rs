@@ -120,12 +120,18 @@ pub async fn spot_selected(
     let area = area.to_string();
     let mode = mode.clone();
     app.cache
-        .get_or_load("spotprice", key, Duration::from_secs(ttl), || async move {
-            let rows = db
-                .run(move |c| Ok(queries::spot_rows(c, &area, from, to)?))
-                .await?;
-            Ok(select_rows(&rows, &mode, &tz))
-        })
+        .get_or_load_weighed(
+            "spotprice",
+            key,
+            Duration::from_secs(ttl),
+            |rows: &Vec<(i64, f64, i64)>| std::mem::size_of_val(rows.as_slice()),
+            || async move {
+                let rows = db
+                    .run(move |c| Ok(queries::spot_rows(c, &area, from, to)?))
+                    .await?;
+                Ok(select_rows(&rows, &mode, &tz))
+            },
+        )
         .await
 }
 
@@ -231,36 +237,42 @@ async fn grouped_range(
     let app2 = app.clone();
     let (area, mode) = (area.to_string(), mode.clone());
     app.cache
-        .get_or_load(realm, key, Duration::from_secs(ttl), || async move {
-            let rates = match &currency {
-                Some(c) => Some(rate_history(&app2, c).await?),
-                None => None,
-            };
-            let conv = |sel: &[(i64, f64, i64)]| match &rates {
-                Some(r) => {
-                    let mut out = group(&convert_daily(sel, r, &tz), grouping, &tz);
-                    // The rate of each group: the same rows priced at 1 EUR, so it is time weighted like the price
-                    let ones: Vec<_> = sel.iter().map(|&(t, _, d)| (t, 1.0, d)).collect();
-                    let avg = group(&convert_daily(&ones, r, &tz), grouping, &tz);
-                    for (o, a) in out.iter_mut().zip(avg) {
-                        o.rate = a.price.is_finite().then_some(a.price);
+        .get_or_load_weighed(
+            realm,
+            key,
+            Duration::from_secs(ttl),
+            |rows: &Vec<SpotApiRow>| std::mem::size_of_val(rows.as_slice()),
+            || async move {
+                let rates = match &currency {
+                    Some(c) => Some(rate_history(&app2, c).await?),
+                    None => None,
+                };
+                let conv = |sel: &[(i64, f64, i64)]| match &rates {
+                    Some(r) => {
+                        let mut out = group(&convert_daily(sel, r, &tz), grouping, &tz);
+                        // The rate of each group: the same rows priced at 1 EUR, so it is time weighted like the price
+                        let ones: Vec<_> = sel.iter().map(|&(t, _, d)| (t, 1.0, d)).collect();
+                        let avg = group(&convert_daily(&ones, r, &tz), grouping, &tz);
+                        for (o, a) in out.iter_mut().zip(avg) {
+                            o.rate = a.price.is_finite().then_some(a.price);
+                        }
+                        out
                     }
-                    out
+                    None => group(sel, grouping, &tz),
+                };
+                if matches!(grouping, Grouping::Hourly | Grouping::Minimum) {
+                    // Short ranges (max 31 days), share the selected rows with the pages
+                    let sel = spot_selected(&app2, &area, from, to, &mode, tz.clone()).await?;
+                    return Ok(conv(&sel));
                 }
-                None => group(sel, grouping, &tz),
-            };
-            if matches!(grouping, Grouping::Hourly | Grouping::Minimum) {
-                // Short ranges (max 31 days), share the selected rows with the pages
-                let sel = spot_selected(&app2, &area, from, to, &mode, tz.clone()).await?;
-                return Ok(conv(&sel));
-            }
-            // Long ranges: do not keep the (large) selected rows in the cache
-            let rows = app2
-                .db
-                .run(move |c| Ok(queries::spot_rows(c, &area, from, to)?))
-                .await?;
-            Ok(conv(&select_rows(&rows, &mode, &tz)))
-        })
+                // Long ranges: do not keep the (large) selected rows in the cache
+                let rows = app2
+                    .db
+                    .run(move |c| Ok(queries::spot_rows(c, &area, from, to)?))
+                    .await?;
+                Ok(conv(&select_rows(&rows, &mode, &tz)))
+            },
+        )
         .await
 }
 
@@ -645,10 +657,12 @@ pub async fn area_flows(
     };
     let db = app.db.clone();
     app.cache
-        .get_or_load(
+        .get_or_load_weighed(
             "flow",
             format!("series:{key}:{name}:{from}:{to}"),
             Duration::from_secs(ttl),
+            // 16 bytes per hour and neighbour, and for the net flow, 8 for the time
+            |f: &crate::flows::AreaFlows| (f.series.len() + 2) * f.times.len() * 16,
             || async move {
                 // Rows that start up to an hour earlier can cover the first hour
                 let rows = db
@@ -841,14 +855,34 @@ pub async fn outlook_plan(
         .await
 }
 
+/// Approximate size of news items in memory: their texts and facts
+fn news_weight<'a>(rows: impl IntoIterator<Item = &'a queries::NewsRow>) -> usize {
+    rows.into_iter()
+        .map(|r| 200 + r.id.len() + r.data.to_string().len())
+        .sum()
+}
+
 /// News items, newest first. Invalidated when an item is pushed or deleted.
+///
+/// Only the first page of a list is cached. Older pages (`before`) and single days (`day`)
+/// take their values from the request and are asked for rarely, so they are read from the
+/// database every time instead of each filling a place in the cache.
 pub async fn news(app: &App, f: queries::NewsFilter) -> anyhow::Result<Arc<Vec<queries::NewsRow>>> {
     let db = app.db.clone();
+    if f.before.is_some() || f.day.is_some() {
+        return Ok(Arc::new(
+            db.run(move |c| Ok(queries::news_list(c, &f)?)).await?,
+        ));
+    }
     let key = format!("{f:?}");
     app.cache
-        .get_or_load("news", key, Duration::from_secs(30 * MIN), || async move {
-            db.run(move |c| Ok(queries::news_list(c, &f)?)).await
-        })
+        .get_or_load_weighed(
+            "news",
+            key,
+            Duration::from_secs(30 * MIN),
+            |rows: &Vec<queries::NewsRow>| news_weight(rows),
+            || async move { db.run(move |c| Ok(queries::news_list(c, &f)?)).await },
+        )
         .await
 }
 
@@ -863,10 +897,15 @@ pub async fn news_item(app: &App, id: &str) -> anyhow::Result<Arc<Option<NewsPag
     let db = app.db.clone();
     let id = id.to_string();
     app.cache
-        .get_or_load(
+        .get_or_load_weighed(
             "news",
             format!("item:{id}"),
             Duration::from_secs(30 * MIN),
+            |page: &Option<NewsPage>| {
+                page.as_ref().map_or(0, |(item, prev, next)| {
+                    news_weight(std::iter::once(item).chain(prev).chain(next))
+                })
+            },
             || async move {
                 db.run(move |c| {
                     let Some(item) = queries::news_get(c, &id)? else {

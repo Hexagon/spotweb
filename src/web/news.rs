@@ -202,6 +202,9 @@ pub async fn key(
     if let Some(c) = find_country(&key) {
         return list(&st, &uri, &headers, Scope::Country(c.id), &q).await;
     }
+    if !news::valid_id(&key) {
+        return Ok(not_found_page(&st, &uri, &headers).await);
+    }
     article(&st, &key, &uri, &headers).await
 }
 
@@ -608,11 +611,28 @@ pub async fn api_list(State(st): State<WebState>, Query(q): Query<ApiQuery>) -> 
         },
         None => None,
     };
+    // An empty `country=` gives the news about no particular country
+    let country = match q.country.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(c) => match find_country(&c.to_ascii_lowercase()) {
+            Some(c) => Some(c.id.to_string()),
+            None => return api_err(StatusCode::BAD_REQUEST, "unknown country"),
+        },
+    };
+    let day = match q.day.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(d) => match d.parse::<jiff::civil::Date>() {
+            Ok(d) => Some(d.to_string()),
+            Err(_) => return api_err(StatusCode::BAD_REQUEST, "day must be YYYY-MM-DD"),
+        },
+    };
     let f = NewsFilter {
         area,
-        country: q.country.map(|c| c.to_ascii_lowercase()),
-        day: q.day,
-        min_importance: q.min_importance.unwrap_or(0),
+        country,
+        day,
+        // Items have importance 1-3
+        min_importance: q.min_importance.unwrap_or(0).clamp(0, 4),
         before: q.before,
         limit: q.limit.unwrap_or(20).clamp(1, 100),
     };

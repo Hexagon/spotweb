@@ -196,6 +196,15 @@ pub fn pushed_row(p: PushedItem, now: i64) -> Result<NewsRow, String> {
     })
 }
 
+/// Whether `id` can be the id of an item (`{day}-{slug}`, see [`pushed_row`]), so anything
+/// else is answered without looking it up
+pub fn valid_id(id: &str) -> bool {
+    (5..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// Languages an item exists in: the ones it was pushed in
 pub fn languages(item: &NewsRow) -> Vec<&'static str> {
     let texts = item.data.get("texts").and_then(Value::as_object);
