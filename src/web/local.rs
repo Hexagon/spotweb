@@ -6,6 +6,7 @@
 //! - `GET /api/v2/local/day`: a day's prices for every zone, compared with the history
 //! - `GET /api/v2/local/zones`: the state of every zone right now
 //! - `GET /api/v2/local/month`: a month's average for every zone, compared with earlier months
+//! - `GET /api/v2/local/year`: a year's average for every zone, compared with earlier years
 //! - `GET /api/v2/local/outlook`: tomorrow's available capacity and scheduled exchange per zone
 //! - `GET /api/v2/local/weather`: the weather forecast per zone, compared with the days before
 //!
@@ -582,22 +583,10 @@ async fn zone_month(
     a: &Area,
     month: Date,
 ) -> anyhow::Result<Option<Value>> {
-    let tz = c.timezone();
-    let from = day_range(&tz, app.cfg.history_start).0;
-    let rows = data::spot_grouped(
-        app,
-        a.name,
-        from,
-        history_end(&tz),
-        Grouping::Monthly,
-        &IntervalMode::Prefer(c.interval.into()),
-        tz.clone(),
-        None,
-    )
-    .await?;
-    let months: Vec<(Date, f64)> = rows
-        .iter()
-        .filter_map(|r| Some((local_date(&tz, r.time?).first_of_month(), r.price)))
+    let months: Vec<(Date, f64)> = averages(app, c, a, Grouping::Monthly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.first_of_month(), avg))
         .collect();
     let days = history(app, c, a).await?;
     let Some(mut v) = compare_month(&months, &days, month) else {
@@ -686,6 +675,198 @@ pub async fn month_public(st: State<WebState>, q: Query<MonthQuery>) -> Response
         );
     }
     res
+}
+
+// ---------------------------------------------------------------------------
+// Year
+// ---------------------------------------------------------------------------
+
+/// How a year compares with the years before it (`years`: year and average, in order), from
+/// the averages of its months (`months`: first day and average) and the stored days
+pub fn compare_year(
+    years: &[(i16, f64)],
+    months: &[(Date, f64)],
+    days: &[DayStat],
+    year: i16,
+) -> Option<Value> {
+    let &(_, avg) = years.iter().find(|y| y.0 == year)?;
+    let in_year: Vec<&DayStat> = days.iter().filter(|d| d.date.year() == year).collect();
+    let last = in_year.last()?.date;
+    // The same days of another year: 1 January up to the day this year has reached, so that a
+    // year that is not over is compared with as much of the other one
+    let same_days = |y: i16| -> Vec<&DayStat> {
+        days.iter()
+            .filter(|d| {
+                d.date.year() == y && (d.date.month(), d.date.day()) <= (last.month(), last.day())
+            })
+            .collect()
+    };
+    let negative = |days: &[&DayStat]| days.iter().filter(|d| d.min < 0.0).count();
+    let before: Vec<(i16, f64)> = years.iter().filter(|y| y.0 < year).copied().collect();
+    let prev = before.iter().find(|y| y.0 == year - 1);
+    let prev_same = same_days(year - 1);
+    let since = |high: bool| {
+        let hit = before
+            .iter()
+            .rev()
+            .find(|y| if high { y.1 >= avg } else { y.1 <= avg });
+        match hit {
+            Some(y) => json!({ "year": y.0, "years": year - y.0 }),
+            None => json!({ "year": null, "years": before.len(), "record": true }),
+        }
+    };
+    let pick_day =
+        |d: Option<&&DayStat>| d.map(|d| json!({ "date": d.date.to_string(), "avg": r3(d.avg) }));
+    let in_months: Vec<&(Date, f64)> = months.iter().filter(|m| m.0.year() == year).collect();
+    let month_json =
+        |m: &&(Date, f64)| json!({ "month": m.0.strftime("%Y-%m").to_string(), "avg": r3(m.1) });
+    Some(json!({
+        "avg": r3(avg),
+        "days": in_year.len(),
+        "first_day": in_year.first().map(|d| d.date.to_string()),
+        "last_day": last.to_string(),
+        "cheapest_day": pick_day(in_year.iter().min_by(|a, b| a.avg.total_cmp(&b.avg))),
+        "priciest_day": pick_day(in_year.iter().max_by(|a, b| a.avg.total_cmp(&b.avg))),
+        "min": in_year.iter().map(|d| d.min).min_by(f64::total_cmp).map(r3),
+        "max": in_year.iter().map(|d| d.max).max_by(f64::total_cmp).map(r3),
+        "cheapest_month": in_months.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(month_json),
+        "priciest_month": in_months.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(month_json),
+        "months": in_months.iter().map(month_json).collect::<Vec<_>>(),
+        "negative_days": negative(&in_year),
+        "prev_year": prev.map(|y| change(avg, y.1)),
+        "prev_year_same_days": (!prev_same.is_empty()).then(|| {
+            let avgs: Vec<f64> = prev_same.iter().map(|d| d.avg).collect();
+            let mut v = change(avg, mean(&avgs).unwrap_or_default());
+            if let Some(o) = v.as_object_mut() {
+                o.insert("days".into(), json!(prev_same.len()));
+                o.insert("negative_days".into(), json!(negative(&prev_same)));
+            }
+            v
+        }),
+        "high_since": since(true),
+        "low_since": since(false),
+        "years": before
+            .iter()
+            .map(|y| json!({
+                "year": y.0,
+                "avg": r3(y.1),
+                "days": days.iter().filter(|d| d.date.year() == y.0).count(),
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// Averages of a zone per `grouping` from the start of the history: the local date each
+/// period starts at, and its average
+async fn averages(
+    app: &crate::App,
+    c: &Country,
+    a: &Area,
+    grouping: Grouping,
+) -> anyhow::Result<Vec<(Date, f64)>> {
+    let tz = c.timezone();
+    let from = day_range(&tz, app.cfg.history_start).0;
+    let rows = data::spot_grouped(
+        app,
+        a.name,
+        from,
+        history_end(&tz),
+        grouping,
+        &IntervalMode::Prefer(c.interval.into()),
+        tz.clone(),
+        None,
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| Some((local_date(&tz, r.time?), r.price)))
+        .collect())
+}
+
+async fn zone_year(
+    app: &crate::App,
+    c: &Country,
+    a: &Area,
+    year: i16,
+) -> anyhow::Result<Option<Value>> {
+    let years: Vec<(i16, f64)> = averages(app, c, a, Grouping::Yearly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.year(), avg))
+        .collect();
+    let months: Vec<(Date, f64)> = averages(app, c, a, Grouping::Monthly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.first_of_month(), avg))
+        .collect();
+    let days = history(app, c, a).await?;
+    let Some(mut v) = compare_year(&years, &months, &days, year) else {
+        return Ok(None);
+    };
+    let o = v.as_object_mut().expect("object");
+    o.insert("area".into(), json!(a.name));
+    o.insert("long".into(), json!(a.long));
+    o.insert("country".into(), json!(c.id));
+    Ok(Some(v))
+}
+
+#[derive(Deserialize, Default)]
+pub struct YearQuery {
+    /// `YYYY`; default this year (market time)
+    year: Option<String>,
+    area: Option<String>,
+    country: Option<String>,
+}
+
+/// `GET /api/v2/local/year[?year=YYYY][&area=SE3|country=sv]`: every zone's average of the
+/// year (so far), compared with earlier years
+pub async fn year(State(st): State<WebState>, Query(q): Query<YearQuery>) -> Response {
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let this_year = today(&market_tz()).year();
+    let first_year = st.app.cfg.history_start.year();
+    let year = match q.year.as_deref().map(str::trim) {
+        None | Some("") => this_year,
+        // Only years there can be prices for; every other year is the same empty answer
+        Some(y) => match y.parse::<i16>() {
+            Ok(y) if (first_year..=this_year).contains(&y) => y,
+            _ => return bad(&format!("Year must be from {first_year} to {this_year}")),
+        },
+    };
+    let mut zones = vec![];
+    for c in COUNTRIES {
+        if sc.is_some_and(|s| s.0.id != c.id) {
+            continue;
+        }
+        for a in c.areas {
+            if sc.and_then(|s| s.1).is_some_and(|x| x.name != a.name) {
+                continue;
+            }
+            match zone_year(&st.app, c, a, year).await {
+                Ok(Some(z)) => zones.push(z),
+                Ok(None) => {}
+                Err(e) => return failed(e),
+            }
+        }
+    }
+    let pick = |z: Option<&Value>| z.map(|z| json!({ "area": z["area"], "avg": z["avg"] }));
+    let avg = |z: &&Value| z["avg"].as_f64().unwrap_or(f64::NAN);
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "year": year,
+            "unit": "EUR/MWh",
+            "overview": {
+                "zones": zones.len(),
+                "cheapest": pick(zones.iter().min_by(|a, b| avg(a).total_cmp(&avg(b)))),
+                "priciest": pick(zones.iter().max_by(|a, b| avg(a).total_cmp(&avg(b)))),
+            },
+            "data": zones,
+        }),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1213,6 +1394,73 @@ mod tests {
         assert_eq!(v["cheapest_day"]["date"], "2025-12-01");
         assert_eq!(v["max"], 120.0);
         assert!(compare_month(&months, &days, date(2027, 1, 1)).is_none());
+    }
+
+    #[test]
+    fn year_compared_with_earlier_years() {
+        let years = [(2022, 130.0), (2023, 60.0), (2024, 40.0), (2025, 55.0)];
+        let months = [
+            (date(2024, 12, 1), 45.0),
+            (date(2025, 1, 1), 70.0),
+            (date(2025, 2, 1), 40.0),
+        ];
+        // 1-3 January and 1 February of both years; a day with a negative price in each
+        let mut days: Vec<DayStat> = [date(2024, 1, 1), date(2025, 1, 1)]
+            .into_iter()
+            .flat_map(|d| {
+                (0..3)
+                    .map(move |i| stat(add_days(d, i), 30.0 + 10.0 * i as f64))
+                    .chain([stat(add_days(d, 31), 80.0), stat(add_days(d, 300), 20.0)])
+            })
+            .filter(|d| d.date < date(2025, 3, 1))
+            .collect();
+        days[1].min = -5.0;
+        days[2].min = -1.0;
+        days[4].min = -3.0; // 2024-10-27, later in the year than 2025 has reached
+        days[5].min = -0.1;
+        let v = compare_year(&years, &months, &days, 2025).unwrap();
+        assert_eq!(v["avg"], 55.0);
+        assert_eq!(
+            (&v["days"], &v["last_day"]),
+            (&json!(4), &json!("2025-02-01"))
+        );
+        assert_eq!(v["prev_year"]["pct"], 37.5);
+        // The same days of 2024: 30, 40, 50 and 80
+        assert_eq!(v["prev_year_same_days"]["avg"], 50.0);
+        assert_eq!(v["prev_year_same_days"]["days"], 4);
+        assert_eq!(
+            (
+                &v["negative_days"],
+                &v["prev_year_same_days"]["negative_days"]
+            ),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(v["high_since"], json!({ "year": 2023, "years": 2 }));
+        assert_eq!(v["low_since"], json!({ "year": 2024, "years": 1 }));
+        assert_eq!(
+            v["priciest_month"],
+            json!({ "month": "2025-01", "avg": 70.0 })
+        );
+        assert_eq!(v["months"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["priciest_day"],
+            json!({ "date": "2025-02-01", "avg": 80.0 })
+        );
+        assert_eq!(v["min"], -0.1);
+        assert_eq!(
+            v["years"][2],
+            json!({ "year": 2024, "avg": 40.0, "days": 5 })
+        );
+        // The most expensive year of them all, and a year without prices
+        let v = compare_year(&years, &months, &days, 2022).unwrap_or_default();
+        assert!(v.is_null(), "2022 has no days stored: {v}");
+        let all = [(2024, 40.0), (2025, 55.0)];
+        let v = compare_year(&all, &months, &days, 2025).unwrap();
+        assert_eq!(
+            v["high_since"],
+            json!({ "year": null, "years": 1, "record": true })
+        );
+        assert!(compare_year(&years, &months, &days, 2026).is_none());
     }
 
     #[test]

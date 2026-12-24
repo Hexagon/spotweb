@@ -249,6 +249,25 @@ included once it is published. Per zone:
 
 `overview` has the cheapest and most expensive zone.
 
+#### `GET /api/v2/local/year[?year=YYYY][&area=SE3|country=sv]`
+
+Every zone's average of the year (default this year, CET), so far: the stored days of the year, tomorrow included
+once it is published. For a look back at the year, and for how the year stands while it runs. Per zone:
+
+- `avg` (all intervals of the year), `min` and `max` (single intervals), `days`, `first_day` and `last_day`
+- `cheapest_day` and `priciest_day` (`date`, `avg`), `cheapest_month` and `priciest_month` (`month`, `avg`) and
+  `months` with the average of every month of the year
+- `negative_days`: days with a negative price in some interval
+- `prev_year`: the average of the whole year before, `diff` and `pct`
+- `prev_year_same_days`: the same days of the year before (1 January up to `last_day`), for a fair comparison of a
+  year that is not over, with the `days` it has and its `negative_days`
+- `high_since` and `low_since`: the last year with an average at least (at most) as high and the `years` since;
+  `record: true` when no earlier year comes close
+- `years`: the earlier years stored (`year`, `avg`, `days`). The first year of the history may not be a whole year:
+  check `days` before calling a year the cheapest or most expensive since it
+
+`overview` has the cheapest and most expensive zone. Years before the history starts and after this year give `400`.
+
 #### Dry run
 
 `POST /api/v2/news?dry_run=1` checks an item like a real push and answers with the `id`, `url`, whether it would
