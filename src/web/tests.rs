@@ -2026,6 +2026,9 @@ async fn news_push_is_local_only() {
     )
     .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // The sitemap keeps its news urls for a while, but not past a push
+    let (_, body, _) = get(&app, "/sitemap.xml").await;
+    assert!(!body.contains("/news/sv"));
     let (s, body) = send(
         local(),
         "POST",
@@ -2038,6 +2041,8 @@ async fn news_push_is_local_only() {
     let v: Value = serde_json::from_str(&body).unwrap();
     let id = v["id"].as_str().unwrap().to_string();
     assert!(id.ends_with("-elpris-vinter"));
+    let (_, body, _) = get(&app, "/sitemap.xml").await;
+    assert!(body.contains("/news/sv?lang=sv"), "new list in the sitemap");
     let (_, body, _) = get(&app, "/api/v2/news?country=sv&lang=sv").await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["data"][0]["id"], id);

@@ -1131,7 +1131,7 @@ pub async fn sitemap(State(st): State<WebState>, headers: HeaderMap) -> Response
         Ok(n) => n,
         Err(e) => return internal(e),
     };
-    for (p, lastmod, langs) in news {
+    for (p, lastmod, langs) in news.iter() {
         if langs.len() == LANGUAGES.len() {
             urls.push((format!("{base}{p}"), lastmod.clone()));
         }
