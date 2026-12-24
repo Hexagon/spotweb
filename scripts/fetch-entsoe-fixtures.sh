@@ -52,7 +52,9 @@ date -u -d "$DATE" +%F >/dev/null 2>&1 || die "invalid date: $DATE"
 ts() { date -u -d "$1" +%Y%m%d%H%M; }
 DAY_START="$(ts "$DATE 00:00")"
 DAY_END="$(ts "$DATE 00:00 +1 day")"
-WEEKS_START="$(ts "$DATE 00:00 -42 days")"
+# "42 days ago", not "-42 days": after a time of day, some versions of date read a signed number as a time zone
+WEEKS_START="$(ts "$DATE 00:00 42 days ago")"
+MONTH_END="$(ts "$DATE 00:00 30 days")"
 FUTURE_START="$(ts "$DATE 00:00 +2 years")"
 FUTURE_END="$(ts "$DATE 00:00 +2 years +1 day")"
 
@@ -77,6 +79,7 @@ FIXTURES=(
     "a61-dk1-de-lu|Day-ahead transfer capacity DK1 -> DE-LU|documentType=A61&contract_MarketAgreement.Type=A01&out_Domain=$DK1&in_Domain=$DE_LU&periodStart=$DAY_START&periodEnd=$DAY_END"
     "a80-no2|Generation unit unavailability NO2 (zip), first page|documentType=A80&biddingZone_Domain=$NO2&offset=0&periodStart=$DAY_START&periodEnd=$DAY_END"
     "a77-se3|Production unit unavailability SE3 (zip), first page|documentType=A77&biddingZone_Domain=$SE3&offset=0&periodStart=$DAY_START&periodEnd=$DAY_END"
+    "a78-no2-de-lu|Transmission unavailability NO2 -> DE-LU (zip), 30 days, first page|documentType=A78&out_Domain=$NO2&in_Domain=$DE_LU&offset=0&periodStart=$DAY_START&periodEnd=$MONTH_END"
 )
 
 selected() {

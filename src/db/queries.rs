@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::price::SpotRow;
 use crate::secrets::Public;
+use crate::transmission::Notice as TransmissionNotice;
 use crate::weather::{Day as WeatherDay, Step as WeatherStep};
 
 // ---------------------------------------------------------------------------
@@ -1647,6 +1648,123 @@ pub fn weather_days(c: &Connection, area: &str) -> rusqlite::Result<Vec<WeatherD
             })
         })
         .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Transmission outages
+// ---------------------------------------------------------------------------
+
+/// Store what ENTSO-e answered for one direction of a border when asked from `window_start`
+/// on: the active notices replace every stored notice of the direction that ends after
+/// `window_start`, so a notice that was cancelled or is no longer published goes away. Notices
+/// that ended before it are kept. Returns the number of notices stored.
+pub fn replace_transmission(
+    c: &mut Connection,
+    from: &str,
+    to: &str,
+    window_start: i64,
+    notices: &[TransmissionNotice],
+    now: i64,
+) -> rusqlite::Result<usize> {
+    // Paging can return a document twice, and in more than one revision: the latest counts
+    let mut latest: HashMap<(&str, i64), &TransmissionNotice> = HashMap::new();
+    for n in notices {
+        let e = latest.entry((n.mrid.as_str(), n.ts)).or_insert(n);
+        if n.revision > e.revision {
+            *e = n;
+        }
+    }
+    let tx = c.transaction()?;
+    tx.execute(
+        "DELETE FROM transmission_outage WHERE from_area = ?1 AND to_area = ?2 AND end_date > ?3",
+        params![from, to, window_start],
+    )?;
+    let mut stored = 0;
+    {
+        let mut ins = tx.prepare_cached(
+            "INSERT OR REPLACE INTO transmission_outage (from_area, to_area, mrid, ts, revision,
+                 business_type, published, start_date, end_date, asset, asset_type, location,
+                 reason_code, reason_text, availability, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        )?;
+        for n in latest.values().filter(|n| n.active) {
+            let availability = serde_json::to_string(&n.availability)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            stored += ins.execute(params![
+                from,
+                to,
+                n.mrid,
+                n.ts,
+                n.revision,
+                n.business_type,
+                n.published,
+                n.start,
+                n.end,
+                n.asset,
+                n.asset_type,
+                n.location,
+                n.reason_code,
+                n.reason_text,
+                availability,
+                now
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// Notices that overlap `[from, to)` as `(from area, to area, notice)`, by direction and start
+pub fn transmission_notices(
+    c: &Connection,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<(String, String, TransmissionNotice)>> {
+    let mut st = c.prepare_cached(
+        "SELECT from_area, to_area, mrid, ts, revision, business_type, published, start_date,
+                end_date, asset, asset_type, location, reason_code, reason_text, availability
+         FROM transmission_outage WHERE end_date > ?1 AND start_date < ?2
+         ORDER BY from_area, to_area, start_date, mrid, ts",
+    )?;
+    let rows = st.query_map(params![from, to], |r| {
+        let availability: String = r.get(14)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            TransmissionNotice {
+                mrid: r.get(2)?,
+                ts: r.get(3)?,
+                revision: r.get(4)?,
+                active: true,
+                business_type: r.get(5)?,
+                published: r.get(6)?,
+                start: r.get(7)?,
+                end: r.get(8)?,
+                asset: r.get(9)?,
+                asset_type: r.get(10)?,
+                location: r.get(11)?,
+                reason_code: r.get(12)?,
+                reason_text: r.get(13)?,
+                domains: None,
+                availability: serde_json::from_str(&availability).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        14,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?,
+            },
+        ))
+    })?;
+    rows.collect()
+}
+
+/// Remove notices that ended before `before`. Returns the number of rows removed.
+pub fn prune_transmission(c: &Connection, before: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM transmission_outage WHERE end_date < ?1",
+        params![before],
+    )
 }
 
 // ---------------------------------------------------------------------------

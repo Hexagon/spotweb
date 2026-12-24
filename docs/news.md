@@ -196,6 +196,41 @@ sometimes not complete until 14:00). It is trade between the zones, not the phys
 - `missing`: neighbours without a schedule for the day. `net` leaves them out, so do not call it the zone's total
   when the list is not empty
 
+#### `GET /api/v2/local/transmission[?day=YYYY-MM-DD][&area=SE3|country=sv]`
+
+Lines, cables, transformers and stations between the zones that are out of service on a day (default tomorrow, CET) or
+start to be in the 14 days after it (`ahead_days`), from what the grid operators report to ENTSO-E (A78). The job
+`transmission` fetches it at 06:15 and 11:15 (`updated` is the last run), so a fault reported later is not included.
+
+**A notice states the capacity that stays available in one direction of a border, not what is lost**, and it does not
+say what the capacity normally is. Read it with care:
+
+- A notice with the same value all the time may state the full capacity: it then reduces nothing. `below_highest_mw`
+  is the only measure of a reduction, and it compares with the most any notice of the direction has stated in the last
+  90 days (`highest_stated_mw`), which is a hint and not an official capacity
+- `0` can be a value that has not been set yet, for a work far ahead. `scheduled` tells when the market disagrees
+- `asset` is often missing, and can be a line inside a country that limits the border, not the cable itself. Do not
+  write that a named cable is out unless the name says so
+- A work is often one notice per day, and the two directions of a border are reported separately
+
+Per zone, `borders` has an entry per neighbour and direction with something to tell (`neighbour`, `direction`:
+`export` out of the zone or `import` into it, `from`, `to`), empty when nothing is reported:
+
+- `highest_stated_mw`: see above
+- `day`, `null` when no notice covers the day:
+  - `available_mw`: `min` and `max` of the lowest capacity any notice states at each time of the day
+  - `hours` a notice covers and `hours_at_min`
+  - `below_highest_mw`: `highest_stated_mw` minus `available_mw.min`
+  - `scheduled`, `null` until the day-ahead schedule (A09) has been fetched (after 13:10): `hours` with both a notice
+    and a schedule, `max_mw` scheduled in them and `hours_above_available`, the hours when more is scheduled than the
+    notices say is available. When that is not 0 the notices do not limit the border the way they read: do not build a
+    news item on them
+  - `notices`, the one that states the least first: `id`, `revision`, `published`, `type` (`planned` or `unplanned`),
+    `asset`, `asset_type` (`AC line`, `DC link`, `Substation`, `Transformer`), `location`, `start`, `end`,
+    `available_mw` (`min`, `max`) and `hours` in the day, `available_mw_whole_notice`, `reason_code` and `reason`
+- `ahead`: works that start after the day, earliest first, the notices of the same asset joined: `asset`,
+  `asset_type`, `type`, `start`, `end`, `notices` (how many) and `available_mw` (`min`, `max`)
+
 #### `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`
 
 The weather of a day (each zone's local day; default tomorrow, CET) from the forecast of

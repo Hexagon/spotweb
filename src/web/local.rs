@@ -9,6 +9,7 @@
 //! - `GET /api/v2/local/year`: a year's average for every zone, compared with earlier years
 //! - `GET /api/v2/local/outlook`: tomorrow's available capacity and scheduled exchange per zone
 //! - `GET /api/v2/local/weather`: the weather forecast per zone, compared with the days before
+//! - `GET /api/v2/local/transmission`: lines and cables between zones that are out on a day
 //!
 //! Prices are EUR/MWh, power MW, times ms since the epoch.
 #![allow(clippy::result_large_err)]
@@ -1306,6 +1307,234 @@ pub async fn weather(State(st): State<WebState>, Query(q): Query<DayQuery>) -> R
             "unit": { "temperature": "°C", "wind": "m/s", "precipitation": "mm", "cloud": "%" },
             "updated": updated,
             "data": data,
+        }),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Transmission
+// ---------------------------------------------------------------------------
+
+/// Notices this far back count for `highest_stated_mw`
+const TRANSMISSION_BACK_DAYS: i64 = 90;
+/// Notices that start this long after the day are listed under `ahead`
+const TRANSMISSION_AHEAD_DAYS: i64 = 14;
+
+fn min_max(min: Option<f64>, max: Option<f64>) -> Value {
+    match (min, max) {
+        (Some(min), Some(max)) => json!({ "min": r1(min), "max": r1(max) }),
+        _ => Value::Null,
+    }
+}
+
+/// One direction of a border on the day `[day.0, day.1)`, from every stored notice of the
+/// direction and its scheduled exchange in the day (`(start of the hour, MW)`). `None` without
+/// a notice in the day or in the [`TRANSMISSION_AHEAD_DAYS`] days after it.
+pub fn transmission_direction(
+    notices: &[&crate::transmission::Notice],
+    day: (i64, i64),
+    schedule: &[(i64, f64)],
+) -> Option<Value> {
+    use crate::transmission::{self as tr, Notice};
+    fn kind(n: &Notice) -> Option<&str> {
+        n.business_type.as_deref().map(tr::kind)
+    }
+    fn asset_type(n: &Notice) -> Option<&str> {
+        n.asset_type.as_deref().map(tr::asset_type_description)
+    }
+    let today: Vec<&Notice> = notices
+        .iter()
+        .copied()
+        .filter(|n| n.stated(day.0, day.1).is_some())
+        .collect();
+    let ahead_end = day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS;
+    let ahead: Vec<&Notice> = notices
+        .iter()
+        .copied()
+        .filter(|n| n.start >= day.1 && n.start < ahead_end)
+        .collect();
+    if today.is_empty() && ahead.is_empty() {
+        return None;
+    }
+    let highest = tr::highest(notices.iter().copied());
+    let day_json = tr::day(&today, day.0, day.1, schedule).map(|d| {
+        let mut list: Vec<(&Notice, tr::Stated)> = today
+            .iter()
+            .filter_map(|n| Some((*n, n.stated(day.0, day.1)?)))
+            .collect();
+        // The notice that states the least first
+        list.sort_by(|a, b| a.1.min.total_cmp(&b.1.min).then(a.0.start.cmp(&b.0.start)));
+        let list: Vec<Value> = list
+            .into_iter()
+            .map(|(n, s)| {
+                let overall = n.stated_overall();
+                json!({
+                    "id": n.mrid,
+                    "revision": n.revision,
+                    "published": n.published,
+                    "type": kind(n),
+                    "asset": n.asset,
+                    "asset_type": asset_type(n),
+                    "location": n.location,
+                    "start": n.start,
+                    "end": n.end,
+                    "available_mw": min_max(Some(s.min), Some(s.max)),
+                    "hours": s.hours,
+                    "available_mw_whole_notice": min_max(
+                        overall.map(|o| o.min),
+                        overall.map(|o| o.max),
+                    ),
+                    "reason_code": n.reason_code,
+                    "reason": n.reason_text,
+                })
+            })
+            .collect();
+        json!({
+            "available_mw": min_max(Some(d.available_mw.min), Some(d.available_mw.max)),
+            "hours": d.available_mw.hours,
+            "hours_at_min": d.hours_at_min,
+            "below_highest_mw": highest.map(|h| r1((h - d.available_mw.min).max(0.0))),
+            "scheduled": d.scheduled.map(|s| json!({
+                "hours": s.hours,
+                "max_mw": r1(s.max_mw),
+                "hours_above_available": s.hours_above_available,
+            })),
+            "notices": list,
+        })
+    });
+    let ahead: Vec<Value> = tr::works(&ahead)
+        .into_iter()
+        .map(|w| {
+            json!({
+                "asset": w.first.asset,
+                "asset_type": asset_type(w.first),
+                "type": kind(w.first),
+                "start": w.start,
+                "end": w.end,
+                "notices": w.notices,
+                "available_mw": min_max(w.min, w.max),
+            })
+        })
+        .collect();
+    Some(json!({
+        "highest_stated_mw": highest.map(r1),
+        "day": day_json,
+        "ahead": ahead,
+    }))
+}
+
+/// `GET /api/v2/local/transmission[?day=YYYY-MM-DD][&area=SE3|country=sv]`: lines, cables and
+/// stations between zones that are out on a day in market time (default tomorrow) or in the two
+/// weeks after it, per zone and direction, with the capacity ENTSO-e says stays available
+pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Response {
+    use crate::db::queries;
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let tz = market_tz();
+    let date = match q.day.as_deref().map(str::trim) {
+        None | Some("") => add_days(today(&tz), 1),
+        Some(d) => match d.parse::<Date>() {
+            Ok(d) => d,
+            Err(_) => return bad("Day must be YYYY-MM-DD"),
+        },
+    };
+    let (from, last) = day_range(&tz, date);
+    let day = (from, last + 1);
+    let loaded = async {
+        let plan = data::outlook_plan(&st.app, day.0, day.1).await?;
+        let (notices, updated) = st
+            .app
+            .db
+            .run(move |c| {
+                Ok((
+                    queries::transmission_notices(
+                        c,
+                        day.0 - TRANSMISSION_BACK_DAYS * DAY_MS,
+                        day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS,
+                    )?,
+                    queries::last_successful_run(c, "transmission")?,
+                ))
+            })
+            .await?;
+        anyhow::Ok((plan, notices, updated))
+    }
+    .await;
+    let (plan, notices, updated) = match loaded {
+        Ok(v) => v,
+        Err(e) => return failed(e),
+    };
+    let mut by_direction: BTreeMap<(&str, &str), Vec<&crate::transmission::Notice>> =
+        BTreeMap::new();
+    for (f, t, n) in &notices {
+        by_direction.entry((f, t)).or_default().push(n);
+    }
+    let direction = |from: &str, to: &str| -> Option<Value> {
+        let schedule: Vec<(i64, f64)> = plan
+            .schedule
+            .directions
+            .iter()
+            .find(|d| d.from == from && d.to == to)
+            .map(|d| {
+                plan.schedule
+                    .times
+                    .iter()
+                    .zip(&d.values)
+                    .filter(|(t, _)| **t >= day.0 && **t < day.1)
+                    .filter_map(|(t, v)| Some((*t, (*v)?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        transmission_direction(by_direction.get(&(from, to))?, day, &schedule)
+    };
+    let mut out = vec![];
+    for c in COUNTRIES {
+        if sc.is_some_and(|s| s.0.id != c.id) {
+            continue;
+        }
+        for a in c.areas {
+            if sc.and_then(|s| s.1).is_some_and(|x| x.name != a.name) {
+                continue;
+            }
+            let mut borders = vec![];
+            for n in neighbours(a.name) {
+                for (label, f, t) in [("export", a.name, n), ("import", n, a.name)] {
+                    if let Some(Value::Object(d)) = direction(f, t) {
+                        let mut b = json!({
+                            "neighbour": n,
+                            "direction": label,
+                            "from": f,
+                            "to": t,
+                        });
+                        if let Some(b) = b.as_object_mut() {
+                            b.extend(d);
+                        }
+                        borders.push(b);
+                    }
+                }
+            }
+            out.push(json!({
+                "area": a.name,
+                "long": a.long,
+                "country": c.id,
+                "borders": borders,
+            }));
+        }
+    }
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "day": date.to_string(),
+            "from": day.0,
+            "to": day.1,
+            "source": crate::transmission::SOURCE,
+            "unit": "MW",
+            "highest_stated_days": TRANSMISSION_BACK_DAYS,
+            "ahead_days": TRANSMISSION_AHEAD_DAYS,
+            "updated": updated,
+            "data": out,
         }),
     )
 }

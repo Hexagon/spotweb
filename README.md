@@ -38,7 +38,7 @@ spotweb back-fills prices since 2021, which takes a while (ENTSO-e is queried po
 | -------------------------------- | ------------------------------------------------------------------------ |
 | `spotweb serve`                  | Web server + scheduler (default). `--no-scheduler` for a read-only node. |
 | `spotweb import-v1 [db/main.db]` | Import history from a 1.x database. Safe to run repeatedly.              |
-| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules`, `forecasts`, `installed`, `weather` once. |
+| `spotweb run-job prices …`       | Run `prices`, `currency`, `load`, `production`, `flows`, `outages`, `reservoirs`, `schedules`, `forecasts`, `installed`, `weather`, `transmission` once. |
 | `spotweb repair-prices [AREA…]`  | Refetch months with incomplete days in stored history. `--from DATE`.    |
 | `spotweb backup <file>`          | Consistent online copy, safe while running. `*.zst` is zstd-compressed.  |
 
@@ -93,6 +93,7 @@ Same timing as 1.x, in `SPOTWEB_SCHEDULE_TZ` (DST changes are handled):
 | `forecasts`  | 10:20, 18:20 and 20:20, day-ahead forecasts of load (A65) and wind and solar (A69) per zone for today and tomorrow, a request each; a forecast stored up to the end of tomorrow is not asked for again. Kept 90 days |
 | `installed`  | 04:40, installed capacity per production type (A68) for this year, or last year until this year is published; a zone with this year stored is asked again only on Mondays |
 | `weather`    | every third hour at :35 (02:35 … 23:35), the weather forecast from [MET Norway](https://api.met.no/) for a few towns per zone, about 80 requests; a town whose last answer has not expired is not asked again. Needs no ENTSO-e token. The hours are kept 45 days, the summary per day for good |
+| `transmission` | 06:15 and 11:15, unavailability of lines, cables and stations between the zones (A78) for both directions of every border, from yesterday to 15 days ahead: a request per direction, 15-40 s each, so a run takes 20-30 minutes. Only read by the local news API. Kept 120 days |
 
 Runs only fetch what can have changed:
 

@@ -1670,6 +1670,195 @@ async fn local_year() {
 }
 
 #[tokio::test]
+async fn local_transmission() {
+    use crate::db::queries::PlanKind;
+    use crate::transmission::Notice;
+    const H: i64 = crate::timeutil::HOUR_MS;
+    let app = test_app();
+    let tz = crate::timeutil::market_tz();
+    let date = crate::timeutil::add_days(today(&tz), 1);
+    // Tomorrow in market time, 23 or 25 hours when the clocks change
+    let (d0, last) = crate::timeutil::day_range(&tz, date);
+    let len = (last + 1 - d0) / H;
+    let notice = |mrid: &str, asset: Option<&str>, blocks: &[(i64, i64, f64)]| Notice {
+        mrid: mrid.into(),
+        revision: Some(3),
+        active: true,
+        business_type: Some("A53".into()),
+        published: Some(d0 - 30 * H),
+        start: blocks[0].0,
+        end: blocks.last().unwrap().1,
+        asset: asset.map(str::to_string),
+        asset_type: asset.map(|_| "B21".into()),
+        availability: blocks.to_vec(),
+        ..Default::default()
+    };
+    let day = 24 * H;
+    {
+        let mut c = app.db.conn().unwrap();
+        let export = [
+            // Down to nothing for seven hours tomorrow
+            notice(
+                "T1",
+                Some("Line 1"),
+                &[
+                    (d0 + 6 * H, d0 + 7 * H, 1444.0),
+                    (d0 + 7 * H, d0 + 14 * H, 0.0),
+                    (d0 + 14 * H, d0 + 16 * H, 1444.0),
+                ],
+            ),
+            // All of tomorrow at 1 000 MW, without a name
+            notice("T2", None, &[(d0 - 5 * day, d0 + 3 * day, 1000.0)]),
+            // The same line again on two days next week, an unplanned outage after that
+            notice(
+                "T3",
+                Some("Line 1"),
+                &[(d0 + 5 * day, d0 + 5 * day + 10 * H, 1444.0)],
+            ),
+            notice(
+                "T4",
+                Some("Line 1"),
+                &[(d0 + 6 * day, d0 + 6 * day + 10 * H, 500.0)],
+            ),
+            Notice {
+                business_type: Some("A54".into()),
+                asset_type: Some("B22".into()),
+                ..notice("T5", Some("Cable 1"), &[(d0 + 8 * day, d0 + 9 * day, 0.0)])
+            },
+            // Too far ahead to be listed, and one that ended a month ago at 1 500 MW
+            notice("T6", None, &[(d0 + 20 * day, d0 + 21 * day, 0.0)]),
+            notice("T7", None, &[(d0 - 31 * day, d0 - 30 * day, 1500.0)]),
+            // A cancelled one is not stored
+            Notice {
+                active: false,
+                ..notice("T8", None, &[(d0, d0 + day, 1.0)])
+            },
+            // An older revision of T2 that paging returned as well
+            Notice {
+                revision: Some(2),
+                ..notice("T2", None, &[(d0, d0 + day, 9999.0)])
+            },
+        ];
+        assert_eq!(
+            queries::replace_transmission(&mut c, "NO2", "DE-LU", d0 - 2 * day, &export, 1)
+                .unwrap(),
+            7
+        );
+        // The other direction only has something later
+        let import = [notice("T9", None, &[(d0 + 2 * day, d0 + 3 * day, 700.0)])];
+        queries::replace_transmission(&mut c, "DE-LU", "NO2", d0 - 2 * day, &import, 1).unwrap();
+        // The market schedules 500 MW out of NO2 every hour tomorrow, also while T1 says 0
+        let rows: Vec<(i64, String, f64)> = (0..len)
+            .map(|h| (d0 + h * H, "PT60M".to_string(), 500.0))
+            .collect();
+        queries::upsert_plan(&mut c, PlanKind::Schedule, "NO2", "DE-LU", &rows).unwrap();
+    }
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (s, v) = get_local("/api/v2/local/transmission?area=NO2").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["day"], date.to_string());
+    assert_eq!(v["unit"], "MW");
+    assert!(v["source"].as_str().unwrap().contains("ENTSO-e"));
+    assert_eq!(v["data"].as_array().unwrap().len(), 1);
+    let borders = v["data"][0]["borders"].as_array().unwrap();
+    assert_eq!(borders.len(), 2, "{borders:?}");
+    let b = &borders[0];
+    assert_eq!(
+        (&b["neighbour"], &b["direction"], &b["from"], &b["to"]),
+        (
+            &json!("DE-LU"),
+            &json!("export"),
+            &json!("NO2"),
+            &json!("DE-LU")
+        )
+    );
+    // The most any notice of the direction states, the one a month ago included
+    assert_eq!(b["highest_stated_mw"], 1500.0);
+    let d = &b["day"];
+    // T2 covers the whole day, T1 takes it to 0 for seven hours
+    assert_eq!(d["available_mw"], json!({ "min": 0.0, "max": 1000.0 }));
+    assert_eq!(d["hours"], len as f64);
+    assert_eq!(d["hours_at_min"], 7.0);
+    assert_eq!(d["below_highest_mw"], 1500.0);
+    assert_eq!(
+        d["scheduled"],
+        json!({ "hours": len, "max_mw": 500.0, "hours_above_available": 7 })
+    );
+    let notices = d["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 2);
+    let n = &notices[0];
+    assert_eq!(n["id"], "T1");
+    assert_eq!(n["type"], "planned");
+    assert_eq!(n["asset"], "Line 1");
+    assert_eq!(n["asset_type"], "AC line");
+    assert_eq!(n["available_mw"], json!({ "min": 0.0, "max": 1444.0 }));
+    assert_eq!(n["hours"], 10.0);
+    assert_eq!(n["start"], d0 + 6 * H);
+    // The other notice in the day, and over all its eight days
+    assert_eq!(notices[1]["id"], "T2");
+    assert_eq!(notices[1]["revision"], 3);
+    assert!(notices[1]["asset"].is_null());
+    assert_eq!(notices[1]["hours"], len as f64);
+    assert_eq!(
+        notices[1]["available_mw_whole_notice"],
+        json!({ "min": 1000.0, "max": 1000.0 })
+    );
+    // The two weeks after: the days of Line 1 as one work, then the cable
+    let ahead = b["ahead"].as_array().unwrap();
+    assert_eq!(ahead.len(), 2, "{ahead:?}");
+    assert_eq!(ahead[0]["asset"], "Line 1");
+    assert_eq!(ahead[0]["notices"], 2);
+    assert_eq!(ahead[0]["start"], d0 + 5 * day);
+    assert_eq!(ahead[0]["end"], d0 + 6 * day + 10 * H);
+    assert_eq!(
+        ahead[0]["available_mw"],
+        json!({ "min": 500.0, "max": 1444.0 })
+    );
+    assert_eq!(ahead[1]["type"], "unplanned");
+    assert_eq!(ahead[1]["asset_type"], "DC link");
+    // Into NO2 nothing is out tomorrow, but something is on its way
+    let b = &borders[1];
+    assert_eq!(b["direction"], "import");
+    assert_eq!(b["from"], "DE-LU");
+    assert!(b["day"].is_null());
+    assert_eq!(b["ahead"].as_array().unwrap().len(), 1);
+    // The same border from the other side, where DE-LU imports from NO2
+    let (_, v) = get_local("/api/v2/local/transmission?area=DE-LU").await;
+    let borders = v["data"][0]["borders"].as_array().unwrap();
+    let dirs: Vec<(&str, &str)> = borders
+        .iter()
+        .map(|b| {
+            (
+                b["neighbour"].as_str().unwrap(),
+                b["direction"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(dirs, [("NO2", "export"), ("NO2", "import")]);
+    assert_eq!(borders[1]["day"]["hours_at_min"], 7.0);
+    // A zone without notices has no borders, and every zone is listed without a scope
+    let (_, v) = get_local("/api/v2/local/transmission?area=SE3").await;
+    assert_eq!(v["data"][0]["borders"], json!([]));
+    let (_, v) = get_local("/api/v2/local/transmission").await;
+    assert!(v["data"].as_array().unwrap().len() > 30);
+    assert!(v["updated"].is_null());
+    let (s, _) = get_local("/api/v2/local/transmission?day=tomorrow").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = get_local("/api/v2/local/transmission?area=XX").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Without the token there is nothing
+    let router = super::news_router(app.clone());
+    let (s, _) = send(router, "GET", "/api/v2/local/transmission", None, "").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn local_weather() {
     use crate::weather::Day;
     let app = test_app();
