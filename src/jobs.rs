@@ -32,10 +32,11 @@ pub enum Job {
     Schedules,
     Forecasts,
     Installed,
+    Weather,
 }
 
 impl Job {
-    pub const ALL: [Job; 10] = [
+    pub const ALL: [Job; 11] = [
         Job::Currency,
         Job::Prices,
         Job::Load,
@@ -46,6 +47,7 @@ impl Job {
         Job::Schedules,
         Job::Forecasts,
         Job::Installed,
+        Job::Weather,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -60,6 +62,7 @@ impl Job {
             Job::Schedules => "schedules",
             Job::Forecasts => "forecasts",
             Job::Installed => "installed",
+            Job::Weather => "weather",
         }
     }
 
@@ -95,6 +98,9 @@ impl Job {
         const FORECASTS: &[Schedule] = &[at(&[10, 18, 20], &[20])];
         // Yearly data: a request per zone only while this year is missing, and on Mondays
         const INSTALLED: &[Schedule] = &[at(&[4], &[40])];
+        // MET Norway has a new forecast about every hour. Every third hour keeps the hours that
+        // pass close to what the weather was, and is fresh for the news writer (15:16, 20:43)
+        const WEATHER: &[Schedule] = &[at(&[2, 5, 8, 11, 14, 17, 20, 23], &[35])];
         match self {
             Job::Prices => PRICES,
             Job::Currency => CURRENCY,
@@ -106,6 +112,7 @@ impl Job {
             Job::Schedules => SCHEDULES,
             Job::Forecasts => FORECASTS,
             Job::Installed => INSTALLED,
+            Job::Weather => WEATHER,
         }
     }
 
@@ -137,6 +144,8 @@ impl Job {
             Job::Schedules => &["plan"],
             Job::Forecasts => &["forecast"],
             Job::Installed => &["installed"],
+            // Only read by the local API, which does not cache it
+            Job::Weather => &[],
         }
     }
 }
@@ -335,7 +344,7 @@ pub async fn wait_until_idle(app: &App, limit: Duration) -> bool {
 }
 
 async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outcome> {
-    if job != Job::Currency && !app.entsoe.has_token() {
+    if !matches!(job, Job::Currency | Job::Weather) && !app.entsoe.has_token() {
         return Ok(Outcome {
             message: "skipped, no ENTSO-e API token (API_TOKEN)".into(),
             ..Default::default()
@@ -352,6 +361,7 @@ async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outco
         Job::Schedules => update_schedules(app).await,
         Job::Forecasts => update_forecasts(app).await,
         Job::Installed => update_installed(app).await,
+        Job::Weather => update_weather(app).await,
     }
 }
 
@@ -442,6 +452,13 @@ fn utc_midnight(d: Date) -> anyhow::Result<i64> {
         .as_millisecond())
 }
 
+/// How long to wait before a failed request to ENTSO-e or MET Norway is tried again, `None`
+/// for errors that are not worth another try
+fn retry_delay(e: &anyhow::Error) -> Option<Duration> {
+    let base = area_retry_delay();
+    crate::entsoe::retry_delay(e, base).or_else(|| crate::weather::retry_delay(e, base))
+}
+
 /// One ENTSO-e request with retries for transient errors, followed by the configured pause.
 async fn request<T, F, Fut>(area: &str, what: &str, f: F) -> anyhow::Result<T>
 where
@@ -453,7 +470,7 @@ where
         attempt += 1;
         match f().await {
             Ok(v) => break Ok(v),
-            Err(e) => match crate::entsoe::retry_delay(&e, area_retry_delay()) {
+            Err(e) => match retry_delay(&e) {
                 Some(delay) if attempt <= AREA_RETRIES => {
                     tracing::warn!(
                         area,
@@ -1151,6 +1168,80 @@ async fn update_installed(app: &App) -> anyhow::Result<Outcome> {
 
 /// Planned values are kept this long, for looking back at how a day was planned
 const PLAN_KEEP_DAYS: i64 = 90;
+
+/// The hours of the weather are kept this long; the days (`weather_day`) are kept for good
+const WEATHER_KEEP_DAYS: i64 = 45;
+
+/// Weather forecasts from MET Norway for every zone: a request per point of the zone (see
+/// [`crate::weather::points`]), none while the previous answer has not expired. A new forecast
+/// replaces the stored hours from now on, and the zone's local days are summarised again from
+/// yesterday on, so that a day that has ended gets its last value.
+async fn update_weather(app: &App) -> anyhow::Result<Outcome> {
+    use crate::weather::{combine, days, points};
+    let Some(client) = app.weather.clone() else {
+        return Ok(Outcome {
+            message:
+                "skipped, no contact for MET Norway (SPOTWEB_WEATHER_CONTACT or SPOTWEB_PUBLIC_URL)"
+                    .into(),
+            ..Default::default()
+        });
+    };
+    // SQLite has one writer at a time: the zones take turns instead of waiting on each other
+    let writing = Arc::new(Mutex::new(()));
+    let results = for_each_area(Job::Weather, |country, area| {
+        let (app, client, writing) = (app.clone(), client.clone(), writing.clone());
+        async move {
+            let name = area.name;
+            let mut parts = vec![];
+            let mut new = false;
+            for p in points(name) {
+                let (steps, fresh) = match client.unexpired(p) {
+                    Some(steps) => (steps, false),
+                    None => request(name, "weather", || client.forecast(p)).await?,
+                };
+                new |= fresh;
+                parts.push((p.weight, steps));
+            }
+            if !new {
+                return Ok(Rows(0, "weather"));
+            }
+            let steps = combine(&parts);
+            let tz = country.timezone();
+            let now = now_ms();
+            let _turn = writing.lock().await;
+            let n = app
+                .db
+                .run(move |c| {
+                    let n = queries::replace_weather(c, name, &steps)?;
+                    let from = local_midnight(&tz, add_days(local_date(&tz, now), -1))
+                        .timestamp()
+                        .as_millisecond();
+                    let stored = queries::weather_steps(c, name, from, i64::MAX)?;
+                    let days = days(&tz, &stored);
+                    queries::upsert_weather_days(c, name, &days, now)?;
+                    if let Some(last) = days.last() {
+                        queries::remove_weather_days_after(c, name, &last.date.to_string())?;
+                    }
+                    Ok(n)
+                })
+                .await?;
+            Ok(Rows(n, "weather"))
+        }
+    })
+    .await;
+    let mut outcome = summarize(&results, |r| r.0, "weather")?;
+    let before = now_ms() - WEATHER_KEEP_DAYS * 24 * HOUR_MS;
+    let pruned = app
+        .db
+        .run(move |c| Ok(queries::prune_weather(c, before)?))
+        .await?;
+    if pruned > 0 {
+        outcome
+            .message
+            .push_str(&format!(", removed {pruned} old rows"));
+    }
+    Ok(outcome)
+}
 
 /// Day-ahead forecasts for today and tomorrow (local time of the zone): load (A65) and wind and
 /// solar (A69), a request each. A forecast stored up to the end of tomorrow is not asked for again;
@@ -1899,6 +1990,134 @@ mod tests {
         .unwrap();
         Arc::get_mut(&mut app.0).unwrap().entsoe = entsoe;
         app
+    }
+
+    /// MET Norway: hourly steps from the hour that has begun, 48 of them. Stockholm answers
+    /// 304 to `If-Modified-Since`, Tromsø 500 every time, and Oslo expires after a second.
+    async fn met_mock(
+        State(m): State<Mock>,
+        Query(q): Query<HashMap<String, String>>,
+        headers: axum::http::HeaderMap,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        m.total.fetch_add(1, Ordering::Relaxed);
+        let point = format!("{},{}", q["lat"], q["lon"]);
+        *m.calls.lock().entry(point.clone()).or_default() += 1;
+        assert!(
+            headers["user-agent"]
+                .to_str()
+                .unwrap()
+                .ends_with(" https://example.test"),
+            "the User-Agent must say who is asking"
+        );
+        if point == "69.65,18.96" {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let modified = "Thu, 24 Dec 2026 14:17:42 GMT";
+        let http_date = |t: Timestamp| t.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        let expires = if point == "59.91,10.75" {
+            http_date(Timestamp::now() + SignedDuration::from_secs(1))
+        } else {
+            http_date(Timestamp::now() + SignedDuration::from_hours(1))
+        };
+        if headers.get("if-modified-since").is_some() {
+            assert_eq!(headers["if-modified-since"], modified);
+            return (StatusCode::NOT_MODIFIED, [("expires", expires)]).into_response();
+        }
+        let first = now_ms() / HOUR_MS * HOUR_MS;
+        let lat: f64 = q["lat"].parse().unwrap();
+        let series: Vec<serde_json::Value> = (0..48)
+            .map(|h| {
+                serde_json::json!({
+                    "time": crate::timeutil::iso_secs(crate::timeutil::ts(first + h * HOUR_MS)),
+                    "data": {
+                        "instant": { "details": { "air_temperature": 60.0 - lat, "wind_speed": 5.0 } },
+                        "next_1_hours": { "details": { "precipitation_amount": 0.5 } },
+                    },
+                })
+            })
+            .collect();
+        (
+            [
+                ("expires", expires),
+                ("last-modified", modified.to_string()),
+            ],
+            serde_json::json!({ "properties": { "timeseries": series } }).to_string(),
+        )
+            .into_response()
+    }
+
+    #[tokio::test]
+    async fn weather_job_stores_zones_and_respects_expiry() {
+        let mock = Mock::default();
+        let mut app = test_app(Mock::default()).await;
+        // Without a contact there is no weather
+        assert!(app.weather.is_none());
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        assert!(msg.starts_with("skipped, no contact"), "{msg}");
+
+        let router = axum::Router::new()
+            .route("/compact", axum::routing::get(met_mock))
+            .with_state(mock.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = crate::weather::Client::with_endpoint(
+            "https://example.test",
+            format!("http://{addr}/compact"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        Arc::get_mut(&mut app.0).unwrap().weather = Some(client.clone());
+
+        let points: usize = COUNTRIES
+            .iter()
+            .flat_map(|c| c.areas)
+            .map(|a| crate::weather::points(a.name).len())
+            .sum();
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        // NO4 fails (Tromsø, tried three times before Bodø is asked for), the rest is stored
+        assert!(msg.contains("1 areas failed"), "{msg}");
+        let calls = |p: &str| mock.calls.lock().get(p).copied().unwrap_or(0);
+        assert_eq!(calls("69.65,18.96"), AREA_RETRIES + 1);
+        assert_eq!(
+            mock.total.load(Ordering::Relaxed),
+            points - 2 + AREA_RETRIES + 1
+        );
+        let c = app.db.conn().unwrap();
+        let se3 = queries::weather_steps(&c, "SE3", 0, i64::MAX).unwrap();
+        assert_eq!(se3.len(), 48);
+        // Stockholm (59.33, weight 3) and Göteborg (57.71, weight 2)
+        let expected = 60.0 - (59.33 * 3.0 + 57.71 * 2.0) / 5.0;
+        assert!((se3[0].temperature - expected).abs() < 1e-9, "{se3:?}");
+        assert_eq!(se3[0].precipitation, Some(0.5));
+        assert!(queries::weather_steps(&c, "NO4", 0, i64::MAX)
+            .unwrap()
+            .is_empty());
+        // 48 hours from now on: today (begun) and all of tomorrow
+        let days = queries::weather_days(&c, "SE3").unwrap();
+        assert!(days.len() >= 2, "{days:?}");
+        assert_eq!(days[0].date, today(&stockholm()));
+        assert!(days[1].complete, "{days:?}");
+        assert!((days[1].temp_avg - expected).abs() < 1e-9);
+        assert_eq!(days[1].precipitation, Some(days[1].hours as f64 * 0.5));
+        drop(c);
+
+        // Again: nothing has expired but Oslo, which has nothing new (304), and NO4 is tried
+        // again. Nothing is stored.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let before = mock.total.load(Ordering::Relaxed);
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        assert!(msg.starts_with("stored 0 weather rows"), "{msg}");
+        assert_eq!(calls("59.91,10.75"), 2);
+        assert_eq!(calls("59.33,18.07"), 1);
+        assert_eq!(
+            mock.total.load(Ordering::Relaxed) - before,
+            1 + AREA_RETRIES + 1
+        );
+        assert!(client
+            .unexpired(&crate::weather::points("SE3")[0])
+            .is_some());
     }
 
     #[tokio::test]

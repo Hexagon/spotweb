@@ -290,6 +290,43 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ) WITHOUT ROWID;
     "#,
     ),
+    (
+        13,
+        "weather",
+        // MET Norway Locationforecast per zone (`SE3`, the weighted average of its points).
+        // `weather`: a row per step of `hours` hours (1, or 6 further ahead) from `period`;
+        // hours that have passed keep the last forecast made for them. `weather_day`: the
+        // local days of the zone, kept when the hours are pruned.
+        r#"
+    CREATE TABLE weather (
+        area          TEXT    NOT NULL,
+        period        INTEGER NOT NULL,
+        hours         INTEGER NOT NULL,
+        temperature   REAL    NOT NULL,
+        wind          REAL,
+        precipitation REAL,
+        cloud         REAL,
+        PRIMARY KEY (area, period)
+    ) WITHOUT ROWID;
+    CREATE INDEX weather_period ON weather (period);
+    CREATE TABLE weather_day (
+        area          TEXT    NOT NULL,
+        day           TEXT    NOT NULL,
+        hours         INTEGER NOT NULL,
+        complete      INTEGER NOT NULL,
+        resolution    INTEGER NOT NULL,
+        temp_avg      REAL    NOT NULL,
+        temp_min      REAL    NOT NULL,
+        temp_max      REAL    NOT NULL,
+        wind_avg      REAL,
+        wind_max      REAL,
+        precipitation REAL,
+        cloud         REAL,
+        updated       INTEGER NOT NULL,
+        PRIMARY KEY (area, day)
+    ) WITHOUT ROWID;
+    "#,
+    ),
 ];
 
 /// See [`Db::optimize`]

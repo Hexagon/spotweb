@@ -63,6 +63,9 @@ All variables are listed in the README (*Configuration*). The ones most installa
   misconfigured proxy; a warning is logged at startup.
 - `SPOTWEB_GA_ID`, `SPOTWEB_WEBPULSE_ID`, `SPOTWEB_ADSENSE`: Google Analytics, Webpulse Analytics and AdSense. Each
   script is only included when its variable is set, so a fresh installation sends no visitor data anywhere.
+- `SPOTWEB_WEATHER_CONTACT`: who asks MET Norway (api.met.no) for the weather forecasts of the local news API, a url
+  or an e-mail address. Their terms of service require it in the `User-Agent`. The default is `SPOTWEB_PUBLIC_URL`;
+  without either, or with `off`, the `weather` job does nothing.
 - `SPOTWEB_NO_SCHEDULER=1` (`true`, `yes` and `on` work too): same as `spotweb serve --no-scheduler`, no scheduled data
   updates (see *Several instances*).
 - `SPOTWEB_ENTSOE_ENDPOINT` and `SPOTWEB_ECB_ENDPOINT`: replace the ENTSO-e API url
