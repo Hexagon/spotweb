@@ -127,10 +127,20 @@ fn js_parse_int(s: &str) -> Option<i64> {
     s[..end].parse().ok()
 }
 
-fn interval_mode(q: &HashMap<String, String>, area: &str) -> IntervalMode {
+/// The `interval` parameter as a resolution to select. `Err` for a value that cannot be a
+/// resolution (`PT15M`, `PT60M`, ...): it would only be compared with the stored ones.
+#[allow(clippy::result_large_err)]
+fn interval_mode(q: &HashMap<String, String>, area: &str) -> Result<IntervalMode, Response> {
     match param(q, "interval") {
-        Some(iv) if !iv.eq_ignore_ascii_case("auto") => IntervalMode::Exact(iv.to_uppercase()),
-        _ => IntervalMode::Prefer(interval_for_identifier(area).unwrap_or("PT60M").to_string()),
+        Some(iv) if !iv.eq_ignore_ascii_case("auto") => {
+            if iv.len() > 12 || !iv.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(bad_request("Interval not valid, use PT15M, PT60M or auto"));
+            }
+            Ok(IntervalMode::Exact(iv.to_uppercase()))
+        }
+        _ => Ok(IntervalMode::Prefer(
+            interval_for_identifier(area).unwrap_or("PT60M").to_string(),
+        )),
     }
 }
 
@@ -170,13 +180,16 @@ pub async fn spot(
     let from = day_range(&tz, start).0;
     let to = day_range(&tz, end).1;
     let mode = match interval_mode(&q, &area) {
+        Err(res) => return res,
         // Grouped periods average over the day, so a day without the asked resolution (hourly
         // clients after the switch to 15 minute prices) uses what it has instead of dropping
         // out, which left the current month empty for `interval=PT60M`
-        IntervalMode::Exact(iv) if !matches!(grouping, Grouping::Hourly | Grouping::Minimum) => {
+        Ok(IntervalMode::Exact(iv))
+            if !matches!(grouping, Grouping::Hourly | Grouping::Minimum) =>
+        {
             IntervalMode::Prefer(iv)
         }
-        m => m,
+        Ok(m) => m,
     };
 
     let latest = match param(&q, "rates").map(str::to_ascii_lowercase).as_deref() {
@@ -284,7 +297,10 @@ pub async fn hass(
         return bad_request("Unknown area");
     };
     let tz = country.timezone();
-    let mode = interval_mode(&q, &area);
+    let mode = match interval_mode(&q, &area) {
+        Ok(m) => m,
+        Err(res) => return res,
+    };
 
     let er = match data::exchange_rates(&st.app).await {
         Ok(er) => er,
@@ -436,7 +452,10 @@ pub async fn cheapest(
         },
     };
     let currency = param(&q, "currency").map_or("EUR".to_string(), str::to_uppercase);
-    let mode = interval_mode(&q, &area);
+    let mode = match interval_mode(&q, &area) {
+        Ok(m) => m,
+        Err(res) => return res,
+    };
     // Whole local days, so the cache key stays the same between requests
     let fetch_from = day_range(&tz, local_date(&tz, from)).0;
     let fetch_to = day_range(&tz, local_date(&tz, to - 1)).1;

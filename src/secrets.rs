@@ -124,9 +124,14 @@ fn mask_params(s: &str) -> Option<String> {
                 }
                 // "Authorization: Bearer x" is handled by mask_bearer, keep the scheme readable
                 let v = &s[start..];
-                if v.len() >= 7 && v[..7].eq_ignore_ascii_case("bearer ") {
+                // `get`, not an index: the value may hold multi-byte characters
+                let scheme = |name: &str| {
+                    v.get(..name.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(name))
+                };
+                if scheme("bearer ") {
                     start += 7;
-                } else if v.len() >= 6 && v[..6].eq_ignore_ascii_case("basic ") {
+                } else if scheme("basic ") {
                     start += 6;
                 }
                 let end = start + value_end(&s[start..]);
@@ -433,5 +438,33 @@ mod tests {
         let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(out.contains("job failed"), "{out}");
         assert!(!out.contains("trace-secret-c0ffee42"), "{out}");
+    }
+
+    #[test]
+    fn multi_byte_text_is_masked_without_panicking() {
+        // Values and surrounding text in any script, also where a scheme name would be cut
+        // inside a character
+        for (text, masked) in [
+            ("token=ååååå", "token=***"),
+            ("token=åååå&x=1", "token=***&x=1"),
+            ("password: 密码密码密码 end", "password: *** end"),
+            (
+                "Authorization: Bearer ключ-ключ",
+                "Authorization: Bearer ***",
+            ),
+            ("Authorization: Basic пароль", "Authorization: Basic ***"),
+            ("ö token=é", "ö token=***"),
+            ("https://användare:lösen@värd/väg", "https://***@värd/väg"),
+        ] {
+            assert_eq!(redact(text), masked, "{text}");
+        }
+        for text in ["åäö", "tokenå=1", "é=token", "Bearer", "Bearer é"] {
+            let _ = redact(text);
+            let _ = public(text);
+        }
+        assert_eq!(
+            public("fel för https://värd/väg?nyckel=hemlig-ä åäö"),
+            "fel för https://värd/väg åäö"
+        );
     }
 }

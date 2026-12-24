@@ -623,13 +623,23 @@ pub async fn month(State(st): State<WebState>, Query(q): Query<MonthQuery>) -> R
         Ok(s) => s,
         Err(r) => return r,
     };
+    let this_month = today(&market_tz()).first_of_month();
     let month = match q.month.as_deref().map(str::trim) {
-        None | Some("") => today(&market_tz()).first_of_month(),
+        None | Some("") => this_month,
         Some(m) => match format!("{m}-01").parse::<Date>() {
             Ok(d) if m.len() == 7 => d,
             _ => return bad("Month must be YYYY-MM"),
         },
     };
+    // Only months there can be prices for; every other month is the same empty answer
+    let first_month = st.app.cfg.history_start.first_of_month();
+    if month < first_month || month > this_month {
+        return bad(&format!(
+            "Month must be from {} to {}",
+            first_month.strftime("%Y-%m"),
+            this_month.strftime("%Y-%m")
+        ));
+    }
     let mut zones = vec![];
     for c in COUNTRIES {
         if sc.is_some_and(|s| s.0.id != c.id) {

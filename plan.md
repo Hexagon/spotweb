@@ -158,3 +158,10 @@ förut.
 A77/A80) och planerat utbyte per granne (A09, med kapaciteten i A61) för ett dygn, normalt imorgon, jämfört med dygnet
 före. Bygger på det som redan hämtas, så inga nya anrop till ENTSO-e. Avbrotten hämtas 08:05 och,
 från 2.16.0, även 14:10 så att de är färska när skribenten körs 15:16. `outages_updated` visar hur gamla de är.
+
+**Efter 2.16.0 – härdning efter genomgång 24 dec:** cachen har en gräns i byte per realm (32 MiB, nycklar och
+viktade värden) utöver gränsen på 5 000 poster, och för stora värden lagras inte. `interval` måste vara en upplösning
+(`PT15M`, `PT60M`, …) eller `auto`, annars 400. `/api/v2/news` godtar bara kända länder och riktiga datum, och äldre
+sidor (`before`) och enskilda dagar läses utan cache. `/news/{id}` slår bara upp sådant som kan vara ett id.
+`/api/v2/month` godtar månader från historikens start till innevarande månad. Maskeringen av hemligheter i loggen
+tålde inte flerbytestecken direkt efter ett nyckelord (`token=åäö`) och fick då loggraden att krascha; rättat.
