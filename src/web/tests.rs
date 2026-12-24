@@ -1630,6 +1630,121 @@ async fn local_outlook() {
 }
 
 #[tokio::test]
+async fn local_weather() {
+    use crate::weather::Day;
+    let app = test_app();
+    let date = crate::timeutil::add_days(today(&crate::timeutil::market_tz()), 1);
+    let day = |offset: i64, temp: f64, complete: bool| Day {
+        date: crate::timeutil::add_days(date, offset),
+        hours: if complete { 24 } else { 9 },
+        complete,
+        resolution: if offset > 2 { 6 } else { 1 },
+        temp_avg: temp,
+        temp_min: temp - 3.04,
+        temp_max: temp + 2.96,
+        wind_avg: Some(4.26),
+        wind_max: Some(9.0),
+        precipitation: (offset <= 2).then_some(1.24),
+        cloud: Some(87.6),
+    };
+    {
+        let mut c = app.db.conn().unwrap();
+        // Ten days before, milder the further back; the coldest day of them four days ago
+        let mut days: Vec<Day> = (-10..0).map(|o| day(o, -(o as f64), true)).collect();
+        days[6].temp_avg = -9.5;
+        // A day that was only partly stored does not count
+        days[8] = day(-2, -30.0, false);
+        days.extend([day(0, -8.26, true), day(1, -12.0, true), day(3, 2.0, false)]);
+        queries::upsert_weather_days(&mut c, "SE3", &days, 1).unwrap();
+        assert_eq!(queries::weather_days(&c, "SE3").unwrap(), days);
+        // A shorter forecast takes away the days the longer one reached
+        let last = crate::timeutil::add_days(date, 1).to_string();
+        assert_eq!(
+            queries::remove_weather_days_after(&c, "SE3", &last).unwrap(),
+            1
+        );
+        queries::upsert_weather_days(&mut c, "SE3", &[day(3, 2.0, false)], 1).unwrap();
+    }
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (s, v) = get_local("/api/v2/local/weather?area=SE3").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["day"], date.to_string());
+    assert_eq!(v["license"], "CC BY 4.0");
+    assert!(v["source"].as_str().unwrap().contains("MET Norway"));
+    assert_eq!(v["data"].as_array().unwrap().len(), 1);
+    let z = &v["data"][0];
+    assert_eq!(z["forecast"], true);
+    assert_eq!(z["points"][0]["name"], "Stockholm");
+    assert_eq!(
+        z["day"]["temperature_c"],
+        json!({ "avg": -8.3, "min": -11.3, "max": -5.3 })
+    );
+    assert_eq!(z["day"]["wind_ms"], json!({ "avg": 4.3, "max": 9.0 }));
+    assert_eq!(z["day"]["precipitation_mm"], 1.2);
+    assert_eq!(z["day"]["cloud_pct"], 88.0);
+    assert_eq!(z["day"]["resolution_hours"], 1);
+    let h = &z["history"];
+    // Nine complete days before it; the day before was 1.0
+    assert_eq!(h["days"], 9);
+    assert_eq!(
+        h["prev_day"],
+        json!({ "temperature_c": 1.0, "diff_c": -9.3 })
+    );
+    assert_eq!(h["prev_7_days"]["days"], 6);
+    assert!(h["prev_30_days"].is_null(), "{h}");
+    // As cold four days ago (-9.5), and as warm the day before
+    assert_eq!(h["coldest_since"]["days"], 4);
+    assert_eq!(h["coldest_since"]["temperature_c"], -9.5);
+    assert_eq!(h["warmest_since"]["days"], 1);
+    let ahead = z["ahead"].as_array().unwrap();
+    assert_eq!(ahead.len(), 2);
+    assert_eq!(ahead[0]["temperature_c"]["avg"], -12.0);
+    assert_eq!(ahead[1]["complete"], false);
+    assert_eq!(ahead[1]["resolution_hours"], 6);
+    assert!(ahead[1]["precipitation_mm"].is_null());
+
+    // The day after is the coldest of the history
+    let path: &'static str = Box::leak(
+        format!(
+            "/api/v2/local/weather?area=se3&day={}",
+            crate::timeutil::add_days(date, 1)
+        )
+        .into_boxed_str(),
+    );
+    let (_, v) = get_local(path).await;
+    let h = &v["data"][0]["history"];
+    assert_eq!(
+        h["coldest_since"],
+        json!({ "date": null, "days": 10, "record": true })
+    );
+    assert_eq!(h["prev_day"]["diff_c"], -3.7);
+
+    // Every zone, also those without weather; a day long ago was no forecast
+    let (s, v) = get_local("/api/v2/local/weather?day=2020-01-01").await;
+    assert_eq!(s, StatusCode::OK);
+    let zones = v["data"].as_array().unwrap();
+    assert!(zones.len() > 30);
+    let no2 = zones.iter().find(|z| z["area"] == "NO2").unwrap();
+    assert!(no2["day"].is_null() && no2["history"].is_null());
+    assert_eq!(no2["forecast"], false);
+    assert_eq!(no2["ahead"], json!([]));
+    assert!(v["updated"].is_null());
+    let (s, _) = get_local("/api/v2/local/weather?day=tomorrow").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = get_local("/api/v2/local/weather?area=XX").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Not on the public port
+    let (s, _, _) = get(&app, "/api/v2/local/weather").await;
+    assert_ne!(s, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn planned_flows_api() {
     use crate::db::queries::PlanKind;
     let app = test_app();

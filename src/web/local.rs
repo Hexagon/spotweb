@@ -7,6 +7,7 @@
 //! - `GET /api/v2/local/zones`: the state of every zone right now
 //! - `GET /api/v2/local/month`: a month's average for every zone, compared with earlier months
 //! - `GET /api/v2/local/outlook`: tomorrow's available capacity and scheduled exchange per zone
+//! - `GET /api/v2/local/weather`: the weather forecast per zone, compared with the days before
 //!
 //! Prices are EUR/MWh, power MW, times ms since the epoch.
 #![allow(clippy::result_large_err)]
@@ -966,6 +967,166 @@ async fn outlook_zones(
         "outages_updated": outages_updated,
         "data": out,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Weather
+// ---------------------------------------------------------------------------
+
+fn weather_day_json(d: &crate::weather::Day) -> Value {
+    json!({
+        "date": d.date.to_string(),
+        "complete": d.complete,
+        "hours": d.hours,
+        "resolution_hours": d.resolution,
+        "temperature_c": { "avg": r1(d.temp_avg), "min": r1(d.temp_min), "max": r1(d.temp_max) },
+        "wind_ms": { "avg": d.wind_avg.map(r1), "max": d.wind_max.map(r1) },
+        "precipitation_mm": d.precipitation.map(r1),
+        "cloud_pct": d.cloud.map(f64::round),
+    })
+}
+
+/// The weather of `date` in a zone from its stored days: the day itself, how its average
+/// temperature compares with the complete days before it, and the days after it
+pub fn weather_zone(days: &[crate::weather::Day], date: Date) -> Value {
+    use crate::weather::Day;
+    let day = days.iter().find(|d| d.date == date);
+    let before: Vec<&Day> = days
+        .iter()
+        .filter(|d| d.date < date && d.complete)
+        .collect();
+    let history = day.filter(|d| d.complete).map(|day| {
+        // Differences are those of the rounded values, as a reader would work them out
+        let avg = r1(day.temp_avg);
+        let diff = |base: f64| r1(avg - r1(base));
+        let last = |n: i64, at_least: usize| {
+            let from = add_days(date, -n);
+            let temps: Vec<f64> = before
+                .iter()
+                .filter(|d| d.date >= from)
+                .map(|d| d.temp_avg)
+                .collect();
+            mean(&temps)
+                .filter(|_| temps.len() >= at_least)
+                .map(|m| json!({ "temperature_c": r1(m), "diff_c": diff(m), "days": temps.len() }))
+        };
+        let since = |colder: bool| {
+            let hit = before.iter().rev().find(|d| {
+                if colder {
+                    r1(d.temp_avg) <= avg
+                } else {
+                    r1(d.temp_avg) >= avg
+                }
+            });
+            match hit {
+                Some(d) => json!({
+                    "date": d.date.to_string(),
+                    "days": (date - d.date).get_days(),
+                    "temperature_c": r1(d.temp_avg),
+                }),
+                None => json!({ "date": null, "days": before.len(), "record": true }),
+            }
+        };
+        json!({
+            "days": before.len(),
+            "first": before.first().map(|d| d.date.to_string()),
+            "prev_day": before
+                .last()
+                .filter(|d| d.date == add_days(date, -1))
+                .map(|d| json!({ "temperature_c": r1(d.temp_avg), "diff_c": diff(d.temp_avg) })),
+            "prev_7_days": last(7, 4),
+            "prev_30_days": last(30, 20),
+            "coldest_since": (!before.is_empty()).then(|| since(true)),
+            "warmest_since": (!before.is_empty()).then(|| since(false)),
+        })
+    });
+    json!({
+        "day": day.map(weather_day_json),
+        "history": history,
+        "ahead": days
+            .iter()
+            .filter(|d| d.date > date)
+            .map(weather_day_json)
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`: the weather forecast
+/// from MET Norway for a local day of every zone (default tomorrow, CET), compared with the
+/// days before it, and the days after it as far as the forecast reaches
+pub async fn weather(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Response {
+    use crate::db::queries;
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let now = now_ms();
+    let date = match q.day.as_deref().map(str::trim) {
+        None | Some("") => add_days(today(&market_tz()), 1),
+        Some(d) => match d.parse::<Date>() {
+            Ok(d) => d,
+            Err(_) => return bad("Day must be YYYY-MM-DD"),
+        },
+    };
+    let zones: Vec<(&'static Country, &'static Area)> = COUNTRIES
+        .iter()
+        .flat_map(|c| c.areas.iter().map(move |a| (c, a)))
+        .filter(|(c, a)| match sc {
+            Some((sc, Some(sa))) => sc.id == c.id && sa.name == a.name,
+            Some((sc, None)) => sc.id == c.id,
+            None => true,
+        })
+        .collect();
+    let loaded = st
+        .app
+        .db
+        .run(move |c| {
+            let mut out = vec![];
+            for (country, area) in zones {
+                out.push((country, area, queries::weather_days(c, area.name)?));
+            }
+            Ok((out, queries::last_successful_run(c, "weather")?))
+        })
+        .await;
+    let (zones, updated) = match loaded {
+        Ok(v) => v,
+        Err(e) => return failed(e),
+    };
+    let data: Vec<Value> = zones
+        .iter()
+        .map(|(c, a, days)| {
+            let mut zone = json!({
+                "area": a.name,
+                "long": a.long,
+                "country": c.id,
+                // A day that has not ended in the zone is a forecast, an earlier one the last
+                // forecast made for each of its hours
+                "forecast": date >= local_date(&c.timezone(), now),
+                "points": crate::weather::points(a.name)
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "lat": p.lat, "lon": p.lon, "weight": p.weight }))
+                    .collect::<Vec<_>>(),
+            });
+            if let (Some(zone), Value::Object(weather)) =
+                (zone.as_object_mut(), weather_zone(days, date))
+            {
+                zone.extend(weather);
+            }
+            zone
+        })
+        .collect();
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "day": date.to_string(),
+            "source": crate::weather::SOURCE,
+            "license": crate::weather::LICENSE,
+            "unit": { "temperature": "°C", "wind": "m/s", "precipitation": "mm", "cloud": "%" },
+            "updated": updated,
+            "data": data,
+        }),
+    )
 }
 
 /// How much of the installed wind and solar capacity produces now: `{"wind": {"now_mw",

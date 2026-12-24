@@ -102,6 +102,9 @@ Everything a writer needs is in the public API, which it can read locally (`http
 `/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/forecast` (forecasts per hour), `/api/v2/month`, `/api/v2/status` (data freshness) and `/api/v2/news`
 (what has already been written, with its facts).
 
+Everything is from ENTSO-E and ECB except the weather (`/api/v2/local/weather`), which is from MET Norway and has
+to be credited to them in a text that uses it.
+
 The local news service also has a closed API under `/api/v2/local/` with views of the same data that are easier to
 write from. It is only served there (never on the public port) and needs the token when `SPOTWEB_NEWS_TOKEN` is set.
 Prices are EUR/MWh, power MW, times ms since the epoch. Bad parameters (an unknown zone, a bad date) give `400`.
@@ -192,6 +195,44 @@ sometimes not complete until 14:00). It is trade between the zones, not the phys
 - `net`: the same as above summed over `by_neighbour`, for the hours when all of them have data
 - `missing`: neighbours without a schedule for the day. `net` leaves them out, so do not call it the zone's total
   when the list is not empty
+
+#### `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`
+
+The weather of a day (each zone's local day; default tomorrow, CET) from the forecast of
+[MET Norway](https://api.met.no/) (Locationforecast 2.0), the days after it as far as the forecast reaches (about nine
+days) and how the day compares with the days before it. The job `weather` fetches it every third hour (`updated` is
+the last run); it needs `SPOTWEB_PUBLIC_URL` or `SPOTWEB_WEATHER_CONTACT`, and no ENTSO-e token.
+
+**The data is licensed under CC BY 4.0: a text that uses it has to name MET Norway as the source** (`source` and
+`license` in the answer).
+
+Per zone:
+
+- `points`: the towns the zone's weather is read at (`name`, `lat`, `lon`, `weight`). The zone is their weighted
+  average, so it is the weather where most people of the zone live, not that of its whole area (or of its wind farms)
+- `forecast`: `true` while the day has not ended in the zone. An earlier day is the last forecast made for each of its
+  hours, at most a few hours ahead: close to how the day was, but not a measurement
+- `day`, `null` when nothing is stored for it:
+  - `temperature_c`: `avg`, `min` and `max` (two metres above the ground)
+  - `wind_ms`: `avg` and `max` (ten metres above the ground; hours, not gusts)
+  - `precipitation_mm` (sum of the day, `null` when it is not known for all of it) and `cloud_pct` (average)
+  - `hours` covered and `complete` (the whole day, an hour may be missing)
+  - `resolution_hours`: `1` for the first two or three days, then `6`. With `6` the day is four times of the day
+    (00, 06, 12 and 18 UTC): the average holds, but `min` and `max` are not the coldest and warmest of the day
+- `history`, from the complete days stored before the day (`days` of them, from `first`; `null` when the day itself
+  is not complete). The history starts when the weather job first ran, so a "coldest since" cannot reach further back
+  than `first`:
+  - `prev_day`: its average temperature and `diff_c`
+  - `prev_7_days` and `prev_30_days`: the average of those days, `diff_c` and the `days` they have (`null` with fewer
+    than 4 and 20 days)
+  - `coldest_since` and `warmest_since`: the last day at least as cold (as warm), with its `temperature_c` and the
+    `days` since; `record: true` and `date: null` when no day of the history is
+  - when the day is further ahead than tomorrow, the days before it are forecasts too
+- `ahead`: the days after it, each like `day`
+
+A cold day raises the demand for electricity where it is used for heating (the Nordics, France), and a hot one where
+it is used for cooling. The wind here is the wind in the towns: for wind power use the wind forecast in `forecast`
+of `/api/v2/local/zones` and `/api/v2/local/day`, which is in MW, but only for today and tomorrow.
 
 #### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
 

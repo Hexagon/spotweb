@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::price::SpotRow;
 use crate::secrets::Public;
+use crate::weather::{Day as WeatherDay, Step as WeatherStep};
 
 // ---------------------------------------------------------------------------
 // Spot prices
@@ -1487,6 +1488,165 @@ pub fn forecast_rows(
         ))
     })?;
     rows.collect()
+}
+
+// ---------------------------------------------------------------------------
+// Weather
+// ---------------------------------------------------------------------------
+
+/// Store a new forecast for an area: its steps replace everything stored from the first of
+/// them on, and what lies before it is kept. Returns the number of rows written.
+pub fn replace_weather(
+    c: &mut Connection,
+    area: &str,
+    steps: &[WeatherStep],
+) -> rusqlite::Result<usize> {
+    let Some(first) = steps.iter().map(|s| s.start).min() else {
+        return Ok(0);
+    };
+    let tx = c.transaction()?;
+    tx.execute(
+        "DELETE FROM weather WHERE area = ?1 AND period >= ?2",
+        params![area, first],
+    )?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO weather (area, period, hours, temperature, wind, precipitation, cloud)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (area, period) DO UPDATE SET hours = excluded.hours,
+                 temperature = excluded.temperature, wind = excluded.wind,
+                 precipitation = excluded.precipitation, cloud = excluded.cloud",
+        )?;
+        for s in steps {
+            st.execute(params![
+                area,
+                s.start,
+                s.hours,
+                s.temperature,
+                s.wind,
+                s.precipitation,
+                s.cloud
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(steps.len())
+}
+
+/// The stored steps of an area that start in `[from, to)`, oldest first
+pub fn weather_steps(
+    c: &Connection,
+    area: &str,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<WeatherStep>> {
+    let mut st = c.prepare_cached(
+        "SELECT period, hours, temperature, wind, precipitation, cloud FROM weather
+         WHERE area = ?1 AND period >= ?2 AND period < ?3 ORDER BY period",
+    )?;
+    let rows = st.query_map(params![area, from, to], |r| {
+        Ok(WeatherStep {
+            start: r.get(0)?,
+            hours: r.get(1)?,
+            temperature: r.get(2)?,
+            wind: r.get(3)?,
+            precipitation: r.get(4)?,
+            cloud: r.get(5)?,
+            six_hours: None,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Remove steps that start before `before`. Returns the number of rows removed.
+pub fn prune_weather(c: &Connection, before: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM weather WHERE period < ?1", params![before])
+}
+
+/// Store the days of an area, replacing the ones already there
+pub fn upsert_weather_days(
+    c: &mut Connection,
+    area: &str,
+    days: &[WeatherDay],
+    now: i64,
+) -> rusqlite::Result<()> {
+    let tx = c.transaction()?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT OR REPLACE INTO weather_day (area, day, hours, complete, resolution, temp_avg,
+                 temp_min, temp_max, wind_avg, wind_max, precipitation, cloud, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?;
+        for d in days {
+            st.execute(params![
+                area,
+                d.date.to_string(),
+                d.hours,
+                d.complete,
+                d.resolution,
+                d.temp_avg,
+                d.temp_min,
+                d.temp_max,
+                d.wind_avg,
+                d.wind_max,
+                d.precipitation,
+                d.cloud,
+                now
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Remove the days of an area after `last`: days an earlier, longer forecast reached
+pub fn remove_weather_days_after(
+    c: &Connection,
+    area: &str,
+    last: &str,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM weather_day WHERE area = ?1 AND day > ?2",
+        params![area, last],
+    )
+}
+
+/// The stored days of an area, oldest first
+pub fn weather_days(c: &Connection, area: &str) -> rusqlite::Result<Vec<WeatherDay>> {
+    let mut st = c.prepare_cached(
+        "SELECT day, hours, complete, resolution, temp_avg, temp_min, temp_max, wind_avg,
+                wind_max, precipitation, cloud
+         FROM weather_day WHERE area = ?1 ORDER BY day",
+    )?;
+    let rows = st.query_map(params![area], |r| {
+        let day: String = r.get(0)?;
+        Ok((
+            day,
+            WeatherDay {
+                date: jiff::civil::Date::MIN,
+                hours: r.get(1)?,
+                complete: r.get(2)?,
+                resolution: r.get(3)?,
+                temp_avg: r.get(4)?,
+                temp_min: r.get(5)?,
+                temp_max: r.get(6)?,
+                wind_avg: r.get(7)?,
+                wind_max: r.get(8)?,
+                precipitation: r.get(9)?,
+                cloud: r.get(10)?,
+            },
+        ))
+    })?;
+    // A day that does not parse cannot have been written by `upsert_weather_days`
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(|(day, d)| {
+            Some(WeatherDay {
+                date: day.parse().ok()?,
+                ..d
+            })
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------

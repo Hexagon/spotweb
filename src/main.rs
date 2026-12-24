@@ -18,6 +18,7 @@ mod price;
 mod reservoir;
 mod secrets;
 mod timeutil;
+mod weather;
 mod web;
 mod xml;
 
@@ -239,6 +240,9 @@ pub struct AppInner {
     pub db: db::Db,
     pub cache: cache::Cache,
     pub entsoe: entsoe::Client,
+    /// MET Norway's weather forecasts, `None` without a contact to name in the requests
+    /// (see [`weather::contact`])
+    pub weather: Option<weather::Client>,
     pub cfg: Config,
     pub job_locks: jobs::JobLocks,
     pub i18n: i18n::I18n,
@@ -269,6 +273,9 @@ impl App {
             db,
             cache: cache::Cache::new(),
             entsoe: entsoe::Client::new(token)?,
+            weather: weather::contact(cfg.public_url.as_deref())
+                .map(|c| weather::Client::new(&c))
+                .transpose()?,
             cfg,
             job_locks: jobs::JobLocks::new(),
             i18n: i18n::I18n::load()?,
