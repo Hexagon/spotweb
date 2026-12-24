@@ -214,6 +214,8 @@ impl JobLocks {
 /// Result of a job that finished. Areas that failed make it `partial`.
 #[derive(Debug, Default)]
 pub struct Outcome {
+    /// Shown as it is in the public status: counts and words of our own, never the text of an
+    /// error or anything else from outside (use [`crate::secrets::error_class`] for the kind)
     pub message: String,
     pub failures: Vec<AreaFailure>,
     /// Whether any stored data changed. When nothing did, the cache is kept as it is.
@@ -395,7 +397,11 @@ async fn update_currency(app: &App) -> anyhow::Result<Outcome> {
             }
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "fetching the ECB rate history failed");
-                notes.push(format!("history: {e:#}"));
+                // The summary is public: the kind of error only, the text is in the log
+                notes.push(format!(
+                    "history not read ({})",
+                    crate::secrets::error_class(&format!("{e:#}"))
+                ));
             }
         }
     }
@@ -2387,7 +2393,8 @@ mod tests {
         let r = runs.iter().find(|r| r.job == "transmission").unwrap();
         assert_eq!(r.status, RunStatus::Partial);
         assert_eq!(r.failures.len(), 1);
-        assert!(r.failures[0].area.contains("SE4>DE-LU") && r.failures[0].error.contains("401"));
+        assert!(r.failures[0].area.contains("SE4>DE-LU"));
+        assert_eq!(&*r.failures[0].error, "unauthorized");
         // The same answers again change nothing
         let msg = run(&app, Job::Transmission, false).await.unwrap();
         assert!(msg.starts_with("stored 2 notices"), "{msg}");
@@ -2420,7 +2427,7 @@ mod tests {
         assert!(r
             .failures
             .iter()
-            .any(|f| f.area.ends_with(">SE4") && f.error.contains("401")));
+            .any(|f| f.area.ends_with(">SE4") && &*f.error == "unauthorized"));
     }
 
     #[tokio::test]
@@ -2459,11 +2466,11 @@ mod tests {
             .collect();
         assert_eq!(failed.len(), 3);
         assert_eq!(failed[0].0, "SE2");
-        assert!(failed[0].1.contains("upstream timeout"), "{}", failed[0].1);
+        assert_eq!(failed[0].1, "upstream_timeout");
         assert_eq!(failed[1].0, "SE3");
-        assert!(failed[1].1.contains("spotweb timeout"), "{}", failed[1].1);
+        assert_eq!(failed[1].1, "timeout");
         assert_eq!(failed[2].0, "SE4");
-        assert!(failed[2].1.contains("401"), "{}", failed[2].1);
+        assert_eq!(failed[2].1, "unauthorized");
 
         // Second run: SE1 is complete up to the end of tomorrow and is not fetched again
         run(&app, Job::Prices, false).await.unwrap();

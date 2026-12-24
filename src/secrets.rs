@@ -229,6 +229,48 @@ fn strip_url_queries(s: &str) -> Option<String> {
     })
 }
 
+/// The kind of error in an error text, from a fixed list. This is all the public status says
+/// about what went wrong: the text itself is for the log, since a mask over free text can only
+/// hide what it knows about. Recognizes the texts of spotweb's own request errors
+/// (`entsoe::RequestError`, `weather::RequestError`) and of a job that timed out or panicked.
+pub fn error_class(text: &str) -> &'static str {
+    let has = |s: &str| text.contains(s);
+    if has("401 Unauthorized") || has("403 Forbidden") {
+        "unauthorized"
+    } else if has("no ENTSO-e API token") {
+        "no_token"
+    } else if has("429 rate limited") {
+        "rate_limited"
+    } else if has("upstream timeout") {
+        "upstream_timeout"
+    } else if has("no response within") || has("no response in time") || has("timed out after") {
+        "timeout"
+    } else if has("connection failed") || has("error sending request") {
+        "connection"
+    } else if let Some(code) = http_status(text) {
+        if code >= 500 {
+            "http_5xx"
+        } else {
+            "http_4xx"
+        }
+    } else if has("panicked") {
+        "panic"
+    } else {
+        "other"
+    }
+}
+
+/// The status in the first `HTTP nnn` of a text
+fn http_status(text: &str) -> Option<u16> {
+    text.match_indices("HTTP ").find_map(|(i, m)| {
+        let digits = text.get(i + m.len()..i + m.len() + 3)?;
+        digits
+            .parse::<u16>()
+            .ok()
+            .filter(|c| (400..600).contains(c))
+    })
+}
+
 /// Text that is safe to show publicly: secrets masked and URL query strings dropped. Serializes
 /// as a plain string; deserializing (e.g. rows stored by older versions) sanitizes again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -309,6 +351,35 @@ pub fn log_writer() -> RedactingWriter<std::io::Stdout> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_classes_cover_our_own_request_errors() {
+        use crate::entsoe::RequestError as E;
+        use crate::weather::RequestError as W;
+        use std::time::Duration;
+        let class = |e: &dyn std::fmt::Display| error_class(&format!("fetching SE3: {e}"));
+        assert_eq!(class(&E::Timeout(Duration::from_secs(60))), "timeout");
+        assert_eq!(class(&E::Connection("refused".into())), "connection");
+        assert_eq!(class(&E::UpstreamTimeout), "upstream_timeout");
+        assert_eq!(class(&E::RateLimited), "rate_limited");
+        assert_eq!(class(&E::Unauthorized), "unauthorized");
+        assert_eq!(class(&E::Http(503)), "http_5xx");
+        assert_eq!(class(&E::Http(400)), "http_4xx");
+        assert_eq!(class(&W::Timeout), "timeout");
+        assert_eq!(class(&W::Connection("reset".into())), "connection");
+        assert_eq!(class(&W::RateLimited), "rate_limited");
+        assert_eq!(class(&W::Forbidden), "unauthorized");
+        assert_eq!(class(&W::Http(500)), "http_5xx");
+        assert_eq!(error_class("timed out after 3600s"), "timeout");
+        assert_eq!(error_class("panicked: index out of bounds"), "panic");
+        assert_eq!(error_class("no ENTSO-e API token (API_TOKEN)"), "no_token");
+        assert_eq!(
+            error_class("HTTP 2 is not a status, nor is HTTP 200"),
+            "other"
+        );
+        assert_eq!(error_class("<html>anything else</html>"), "other");
+        assert_eq!(error_class(""), "other");
+    }
 
     #[test]
     fn masks_registered_values_anywhere() {

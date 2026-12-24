@@ -1064,17 +1064,30 @@ pub struct JobStatus {
     /// `true` unless the job failed as a whole (kept for compatibility, see `status`)
     pub ok: Option<bool>,
     pub status: RunStatus,
-    /// Public (`/api/v2/status`), so only [`Public`] text: secrets masked, URL queries dropped
+    /// Public (`/api/v2/status`). The summary spotweb wrote of a run that did not fail, or
+    /// `failed: <class>` with the kind of error (see [`crate::secrets::error_class`]). The text
+    /// of an error is never shown: it is in the log.
     pub message: Option<Public>,
     /// Areas that failed in a `partial` run
     pub failures: Vec<PublicFailure>,
 }
 
-/// [`AreaFailure`] as shown publicly
+/// [`AreaFailure`] as shown publicly: the area and the kind of error
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct PublicFailure {
     pub area: Public,
     pub error: Public,
+}
+
+/// The name of an area, border or direction as spotweb writes it (`SE3`, `SE3>FI`,
+/// `schedule:SE3>FI`). Anything else is not a name of ours and is not shown.
+fn public_area(area: &str) -> Public {
+    let ok = !area.is_empty()
+        && area.len() <= 40
+        && area
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '>' | ':'));
+    Public::new(if ok { area } else { "other" })
 }
 
 /// Start of the latest run of `job` that succeeded, at least for some zones
@@ -1106,12 +1119,25 @@ pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
             finished: r.get::<_, Option<i64>>(2)?.map(crate::timeutil::js_iso),
             ok,
             status,
-            // Sanitized on read too: runs before 2.14.3 may have stored the API token in an error
-            message: r.get::<_, Option<String>>(4)?.map(|m| Public::new(&m)),
+            // The stored text of an error stays in the database: only its kind is shown
+            message: r.get::<_, Option<String>>(4)?.map(|m| match status {
+                RunStatus::Failed => {
+                    Public::new(&format!("failed: {}", crate::secrets::error_class(&m)))
+                }
+                RunStatus::Interrupted => Public::new("interrupted"),
+                // Written by spotweb from counts; masked all the same
+                _ => Public::new(&m),
+            }),
             failures: r
                 .get::<_, Option<String>>(6)?
-                .and_then(|f| serde_json::from_str(&f).ok())
-                .unwrap_or_default(),
+                .and_then(|f| serde_json::from_str::<Vec<PublicFailure>>(&f).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| PublicFailure {
+                    area: public_area(&f.area),
+                    error: Public::new(crate::secrets::error_class(&f.error)),
+                })
+                .collect(),
         })
     })?;
     rows.collect()
@@ -2400,7 +2426,7 @@ mod tests {
         assert_eq!(get("prices").ok, Some(true));
         assert_eq!(get("prices").failures.len(), 1);
         assert_eq!(&*get("prices").failures[0].area, "SE2");
-        assert_eq!(&*get("prices").failures[0].error, "upstream timeout");
+        assert_eq!(&*get("prices").failures[0].error, "upstream_timeout");
         assert_eq!(get("outages").status, RunStatus::Running);
     }
 
@@ -2435,10 +2461,72 @@ mod tests {
         let json = serde_json::to_string(&runs).unwrap();
         assert!(!json.contains("tok-1"), "{json}");
         assert!(!json.contains("securityToken"), "{json}");
+        // Only the kind of error is shown, never its text
+        assert!(!json.contains("https://x/api"), "{json}");
+        let load = runs.iter().find(|r| r.job == "load").unwrap();
+        assert_eq!(load.message.as_deref(), Some("failed: connection"));
+        assert_eq!(&*load.failures[0].area, "SE2");
+        assert_eq!(&*load.failures[0].error, "connection");
+    }
+
+    #[test]
+    fn job_status_shows_the_kind_of_error_only() {
+        let db = Db::open_memory();
+        let c = db.conn().unwrap();
+        let text =
+            "all price requests failed: SE1: ENTSO-e: HTTP 503; SE2: <html>secret page</html>";
+        let p = job_started(&c, "prices", 1).unwrap();
+        let f = vec![
+            AreaFailure {
+                area: "schedule:SE3>FI".into(),
+                error: "parsing: unexpected <b>text from outside</b>".into(),
+            },
+            AreaFailure {
+                area: "not a name: <script>".into(),
+                error: "ENTSO-e: 429 rate limited".into(),
+            },
+        ];
+        job_finished(&c, p, 2, RunStatus::Failed, text, &f).unwrap();
+        let ok = job_started(&c, "load", 1).unwrap();
+        job_finished(
+            &c,
+            ok,
+            2,
+            RunStatus::Partial,
+            "stored 10 load rows, 1 areas failed",
+            &[],
+        )
+        .unwrap();
+        let runs = latest_job_runs(&c).unwrap();
+        let json = serde_json::to_string(&runs).unwrap();
         assert!(
-            json.contains("error sending request for url (https://x/api)"),
+            !json.contains("secret page") && !json.contains("from outside"),
             "{json}"
         );
+        assert!(!json.contains("script"), "{json}");
+        let get = |j: &str| runs.iter().find(|r| r.job == j).unwrap();
+        assert_eq!(get("prices").message.as_deref(), Some("failed: http_5xx"));
+        let shown: Vec<(&str, &str)> = get("prices")
+            .failures
+            .iter()
+            .map(|f| (&*f.area, &*f.error))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![("schedule:SE3>FI", "other"), ("other", "rate_limited")]
+        );
+        // The summary of a run that did not fail is spotweb's own and is shown
+        assert_eq!(
+            get("load").message.as_deref(),
+            Some("stored 10 load rows, 1 areas failed")
+        );
+        // The text is still in the database, for whoever can read that
+        let stored: String = c
+            .query_row("SELECT message FROM job_run WHERE id = ?1", [p], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(stored.contains("HTTP 503"));
     }
 
     #[test]
@@ -2461,7 +2549,7 @@ mod tests {
             o.finished.as_deref(),
             Some(crate::timeutil::js_iso(4).as_str())
         );
-        assert_eq!(o.message.as_deref(), Some("server restarted"));
+        assert_eq!(o.message.as_deref(), Some("interrupted"));
         assert_eq!(
             serde_json::to_value(o.status).unwrap(),
             serde_json::json!("interrupted")
