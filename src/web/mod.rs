@@ -546,6 +546,7 @@ pub fn news_router(app: App) -> Router {
         .route("/api/v2/local/year", get(local::year))
         .route("/api/v2/local/outlook", get(local::outlook))
         .route("/api/v2/local/weather", get(local::weather))
+        .route("/api/v2/local/transmission", get(local::transmission))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             local::require_token,

@@ -327,6 +327,35 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ) WITHOUT ROWID;
     "#,
     ),
+    (
+        14,
+        "transmission outages",
+        // ENTSO-e A78 per direction of a border (`from_area` -> `to_area`): a row per TimeSeries
+        // of an active document. `availability` is JSON, `[[start, end, MW], ...]`: the capacity
+        // that stays available, not what is lost.
+        r#"
+    CREATE TABLE transmission_outage (
+        from_area     TEXT    NOT NULL,
+        to_area       TEXT    NOT NULL,
+        mrid          TEXT    NOT NULL,
+        ts            INTEGER NOT NULL,
+        revision      INTEGER,
+        business_type TEXT,
+        published     INTEGER,
+        start_date    INTEGER NOT NULL,
+        end_date      INTEGER NOT NULL,
+        asset         TEXT,
+        asset_type    TEXT,
+        location      TEXT,
+        reason_code   TEXT,
+        reason_text   TEXT,
+        availability  TEXT    NOT NULL,
+        updated       INTEGER NOT NULL,
+        PRIMARY KEY (from_area, to_area, mrid, ts)
+    ) WITHOUT ROWID;
+    CREATE INDEX transmission_outage_dates ON transmission_outage (end_date, start_date);
+    "#,
+    ),
 ];
 
 /// See [`Db::optimize`]

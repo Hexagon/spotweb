@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 183 testerna är gröna. Den här versionen bygger på
+Uppdaterad 24 dec 2026 (2.16.0 och det som väntar på nästa release). Bygget, clippy och de 194 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -62,6 +62,12 @@ Inget kvar just nu (punkt 54 är klar i 2.15.0, se Klart).
   (ingen 403, alltså att `User-Agent` godtas), att `/api/v2/local/weather` har hela dygn för imorgon i alla områden,
   och hur långt fram timvärdena räcker innan stegen blir sex timmar. Testerna bygger på en handskriven fixtur i
   MET:s dokumenterade format, inte på ett riktigt svar.
+- **Avbrott i överföringsnätet (ej släppt än):** kontrollera efter första körningen av `transmission` (06:15) hur
+  lång tid den tar (150 anrop à 15–40 s, gräns 3 600 s) och hur många riktningar som misslyckas, att
+  `/api/v2/local/transmission` visar rimliga värden för t.ex. NO2–DE-LU och SE4–DE-LU, och om `scheduled` avslöjar
+  notiser som inte stämmer (SE4→DE-LU stod på 0 MW hela januari när formatet undersöktes). Inget oplanerat avbrott
+  (A54) fanns då, så den grenen är oprövad mot riktiga svar. Fixturen `a78-no2-de-lu.zip` är handbyggd: hämta en
+  riktig med `scripts/fetch-entsoe-fixtures.sh --only a78`.
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -182,6 +188,14 @@ vind, nederbörd och moln för ett dygn, cirka nio dygn framåt och jämfört me
 Första källan som inte är ENTSO-e eller ECB: skribenten måste ange MET Norway som källa. Kräver `SPOTWEB_PUBLIC_URL`
 eller `SPOTWEB_WEATHER_CONTACT`, men ingen ENTSO-e-token. MET valdes i stället för Open-Meteo, vars fria nivå inte
 får användas på en sajt med annonser.
+
+**Avbrott i överföringsnätet för skribenten (efter 2.16.0, ej släppt):** nytt jobb `transmission` (06:15 och 11:15)
+hämtar ENTSO-e A78 för båda riktningarna av varje gräns, från igår till 15 dagar framåt, och sparar aktiva notiser
+(`transmission_outage`, 120 dagar; makulerade tas bort). Ny `/api/v2/local/transmission`: per område och riktning vad
+som är ur drift ett dygn och de 14 dagarna efter, med kapaciteten som enligt notiserna finns kvar. Notiserna anger
+kvarvarande kapacitet, inte bortfall eller normalvärde, så svaret jämför med det högsta någon notis angett på 90
+dagar och med den planerade handeln (A09): planerar marknaden mer än notisen säger finns, ska notisen inte bli en
+nyhet. Fixturskriptet fick samtidigt en rättning (`-42 days` efter ett klockslag tolkas som tidszon av nyare `date`).
 
 **Året för skribenten (efter 2.16.0, ej släppt):** ny `/api/v2/local/year` med årets snitt per område hittills, mot
 förra året (hela året och samma dagar), högsta/lägsta år sedan, billigaste och dyraste dag och månad, månadernas

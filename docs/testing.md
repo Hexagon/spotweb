@@ -26,6 +26,7 @@ are kept. The tests are in `fixture_tests` at the end of `src/entsoe.rs`.
 | `a09-*.xml` | Scheduled commercial exchanges, day-ahead (A09) |
 | `a61-*.xml` | Day-ahead transfer capacity (A61); flow-based borders may answer with an acknowledgement |
 | `a80-no2.zip`, `a77-se3.zip` | Generation/production unavailability: a zip with one document per unit, or an acknowledgement |
+| `a78-no2-de-lu.zip` | Transmission unavailability (A78) for one direction of a border, 30 days: a zip with one document per notice. Until it is next fetched it is built by hand from the layout of real answers (see `SOURCES.md`) |
 
 Files are named after the document type and area, and the extension follows the response (`.zip` or `.xml`).
 In a test, read them with `include_str!` / `include_bytes!`, e.g.

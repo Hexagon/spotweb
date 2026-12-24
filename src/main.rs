@@ -18,6 +18,7 @@ mod price;
 mod reservoir;
 mod secrets;
 mod timeutil;
+mod transmission;
 mod weather;
 mod web;
 mod xml;
