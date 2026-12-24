@@ -3,6 +3,9 @@
 //! local news service (`news_router`); see `crate::news`.
 #![allow(clippy::result_large_err)]
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -784,11 +787,30 @@ fn list_languages(items: &[NewsRow]) -> Vec<&'static str> {
         .collect()
 }
 
+/// A path in the sitemap, the day it last changed and the languages it exists in
+pub type SitemapUrl = (String, Option<String>, Vec<&'static str>);
+
+/// How long the news urls of the sitemap are kept. Publishing or removing an item empties the
+/// `news` realm, so this only bounds how late an item drops out when it turns 30 days old.
+const SITEMAP_TTL: Duration = Duration::from_secs(600);
+
 /// News urls for the sitemap: the list pages in the languages they have items in, and the
-/// indexable items of the last 30 days, with the day they last changed and their languages
-pub async fn sitemap_urls(
-    st: &WebState,
-) -> anyhow::Result<Vec<(String, Option<String>, Vec<&'static str>)>> {
+/// indexable items of the last 30 days, with the day they last changed and their languages.
+/// Cached, since it takes a query per country and nothing in the request changes the answer.
+pub async fn sitemap_urls(st: &WebState) -> anyhow::Result<Arc<Vec<SitemapUrl>>> {
+    st.app
+        .cache
+        .get_or_load_weighed(
+            "news",
+            "sitemap".to_string(),
+            SITEMAP_TTL,
+            |urls: &Vec<SitemapUrl>| urls.iter().map(|u| u.0.len() + 96).sum(),
+            || load_sitemap_urls(st),
+        )
+        .await
+}
+
+async fn load_sitemap_urls(st: &WebState) -> anyhow::Result<Vec<SitemapUrl>> {
     let lists = st
         .app
         .db

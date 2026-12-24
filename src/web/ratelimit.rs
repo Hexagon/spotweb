@@ -27,6 +27,10 @@ const MAX_CLIENTS: usize = 100_000;
 /// How often buckets that have filled up again are removed
 const CLEANUP_EVERY: Duration = Duration::from_secs(60);
 
+/// The same when the map is full. Going through every bucket takes a while, so it must not
+/// happen on each request just because there is no room.
+const CLEANUP_EVERY_WHEN_FULL: Duration = Duration::from_secs(1);
+
 /// An address or network, e.g. `127.0.0.1`, `10.0.0.0/8` or `fd00::/8`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IpNet {
@@ -179,8 +183,9 @@ impl RateLimiter {
         let cap = self.capacity();
         let rate = self.tokens_per_sec();
         let mut g = self.inner.lock();
-        if now.saturating_duration_since(g.last_cleanup) >= CLEANUP_EVERY
-            || g.buckets.len() >= MAX_CLIENTS
+        let since_cleanup = now.saturating_duration_since(g.last_cleanup);
+        if since_cleanup >= CLEANUP_EVERY
+            || (g.buckets.len() >= MAX_CLIENTS && since_cleanup >= CLEANUP_EVERY_WHEN_FULL)
         {
             g.last_cleanup = now;
             // A bucket that has filled up again is the same as no bucket
@@ -383,6 +388,33 @@ mod tests {
         assert_eq!(l.tracked(), 100);
         // After a minute every bucket is full again and forgotten; only the new client remains
         l.check_at(ip("198.51.100.1"), t0 + CLEANUP_EVERY).unwrap();
+        assert_eq!(l.tracked(), 1);
+    }
+
+    #[test]
+    fn a_full_map_is_not_gone_through_on_every_request() {
+        let l = RateLimiter::new(1, vec![]);
+        let t0 = Instant::now() + Duration::from_secs(10);
+        for i in 0..MAX_CLIENTS as u32 {
+            l.check_at(IpAddr::from(i.to_be_bytes()), t0).unwrap();
+        }
+        assert_eq!(l.tracked(), MAX_CLIENTS);
+        let cleaned = |l: &RateLimiter| l.inner.lock().last_cleanup;
+        // No room: a new client is let through untracked, and the buckets are gone through once
+        let new = ip("198.51.100.1");
+        l.check_at(new, t0).unwrap();
+        assert_eq!(cleaned(&l), t0);
+        assert_eq!(l.tracked(), MAX_CLIENTS);
+        // ...but not again for the next second, whoever asks
+        let soon = t0 + Duration::from_millis(500);
+        l.check_at(new, soon).unwrap();
+        l.check_at(ip("0.0.0.7"), soon).unwrap_err();
+        assert_eq!(cleaned(&l), t0);
+        let later = t0 + CLEANUP_EVERY_WHEN_FULL;
+        l.check_at(new, later).unwrap();
+        assert_eq!(cleaned(&l), later);
+        // When the buckets have filled up again there is room, and the client is tracked
+        l.check_at(new, t0 + CLEANUP_EVERY * 2).unwrap();
         assert_eq!(l.tracked(), 1);
     }
 }
