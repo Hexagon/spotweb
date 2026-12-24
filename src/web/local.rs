@@ -6,7 +6,10 @@
 //! - `GET /api/v2/local/day`: a day's prices for every zone, compared with the history
 //! - `GET /api/v2/local/zones`: the state of every zone right now
 //! - `GET /api/v2/local/month`: a month's average for every zone, compared with earlier months
+//! - `GET /api/v2/local/year`: a year's average for every zone, compared with earlier years
 //! - `GET /api/v2/local/outlook`: tomorrow's available capacity and scheduled exchange per zone
+//! - `GET /api/v2/local/weather`: the weather forecast per zone, compared with the days before
+//! - `GET /api/v2/local/transmission`: lines and cables between zones that are out on a day
 //!
 //! Prices are EUR/MWh, power MW, times ms since the epoch.
 #![allow(clippy::result_large_err)]
@@ -52,19 +55,12 @@ fn failed(e: anyhow::Error) -> Response {
     )
 }
 
-/// Requires the news token on every local route when one is set
+/// Requires the news token on every local route
 pub async fn require_token(State(st): State<WebState>, req: Request, next: Next) -> Response {
-    if !super::news::authorized(&st, req.headers()) {
-        return bad_token();
+    if let Err((status, why)) = super::news::check_token(&st, req.headers()) {
+        return reply(status, json!({ "status": "error", "details": why }));
     }
     next.run(req).await
-}
-
-fn bad_token() -> Response {
-    reply(
-        StatusCode::UNAUTHORIZED,
-        json!({ "status": "error", "details": "missing or wrong token" }),
-    )
 }
 
 fn r3(v: f64) -> f64 {
@@ -235,20 +231,23 @@ pub struct DayStat {
     pub max: f64,
 }
 
-async fn history(
-    app: &crate::App,
-    c: &Country,
-    a: &Area,
-    last: Date,
-) -> anyhow::Result<Vec<DayStat>> {
+/// End (ms) of the range the comparisons load: the end of the day after tomorrow, past the
+/// last day-ahead prices there can be. It does not depend on the day or month asked for, so
+/// every request for a zone shares the same cached history; the comparisons pick out the
+/// days and months they need.
+fn history_end(tz: &jiff::tz::TimeZone) -> i64 {
+    day_range(tz, add_days(today(tz), 2)).1
+}
+
+/// Every stored day of a zone, from the start of the history
+async fn history(app: &crate::App, c: &Country, a: &Area) -> anyhow::Result<Vec<DayStat>> {
     let tz = c.timezone();
     let from = day_range(&tz, app.cfg.history_start).0;
-    let to = day_range(&tz, last).1;
     let rows = data::spot_grouped(
         app,
         a.name,
         from,
-        to,
+        history_end(&tz),
         Grouping::Daily,
         &IntervalMode::Prefer(c.interval.into()),
         tz.clone(),
@@ -382,7 +381,7 @@ async fn zone_day(
         return Ok(None);
     }
     let covered: i64 = rows.iter().map(|r| r.2).sum();
-    let hist = history(app, c, a, date).await?;
+    let hist = history(app, c, a).await?;
     let Some(day) = hist.iter().find(|d| d.date == date).copied() else {
         return Ok(None);
     };
@@ -522,7 +521,7 @@ fn mean(v: &[f64]) -> Option<f64> {
 
 /// How a month compares with the months before it (`months`: first day and average of each
 /// month, in order) and, day by day, with the same days of the month before (`days`: the
-/// stored days up to the end of the month)
+/// stored days, of which those of the two months are used)
 pub fn compare_month(months: &[(Date, f64)], days: &[DayStat], month: Date) -> Option<Value> {
     let &(_, avg) = months.iter().find(|m| m.0 == month)?;
     let before: Vec<(Date, f64)> = months.iter().filter(|m| m.0 < month).copied().collect();
@@ -578,26 +577,12 @@ async fn zone_month(
     a: &Area,
     month: Date,
 ) -> anyhow::Result<Option<Value>> {
-    let tz = c.timezone();
-    let next = month.checked_add(1.month())?;
-    let from = day_range(&tz, app.cfg.history_start).0;
-    let to = day_range(&tz, add_days(next, -1)).1;
-    let rows = data::spot_grouped(
-        app,
-        a.name,
-        from,
-        to,
-        Grouping::Monthly,
-        &IntervalMode::Prefer(c.interval.into()),
-        tz.clone(),
-        None,
-    )
-    .await?;
-    let months: Vec<(Date, f64)> = rows
-        .iter()
-        .filter_map(|r| Some((local_date(&tz, r.time?).first_of_month(), r.price)))
+    let months: Vec<(Date, f64)> = averages(app, c, a, Grouping::Monthly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.first_of_month(), avg))
         .collect();
-    let days = history(app, c, a, add_days(next, -1)).await?;
+    let days = history(app, c, a).await?;
     let Some(mut v) = compare_month(&months, &days, month) else {
         return Ok(None);
     };
@@ -623,13 +608,23 @@ pub async fn month(State(st): State<WebState>, Query(q): Query<MonthQuery>) -> R
         Ok(s) => s,
         Err(r) => return r,
     };
+    let this_month = today(&market_tz()).first_of_month();
     let month = match q.month.as_deref().map(str::trim) {
-        None | Some("") => today(&market_tz()).first_of_month(),
+        None | Some("") => this_month,
         Some(m) => match format!("{m}-01").parse::<Date>() {
             Ok(d) if m.len() == 7 => d,
             _ => return bad("Month must be YYYY-MM"),
         },
     };
+    // Only months there can be prices for; every other month is the same empty answer
+    let first_month = st.app.cfg.history_start.first_of_month();
+    if month < first_month || month > this_month {
+        return bad(&format!(
+            "Month must be from {} to {}",
+            first_month.strftime("%Y-%m"),
+            this_month.strftime("%Y-%m")
+        ));
+    }
     let mut zones = vec![];
     for c in COUNTRIES {
         if sc.is_some_and(|s| s.0.id != c.id) {
@@ -674,6 +669,198 @@ pub async fn month_public(st: State<WebState>, q: Query<MonthQuery>) -> Response
         );
     }
     res
+}
+
+// ---------------------------------------------------------------------------
+// Year
+// ---------------------------------------------------------------------------
+
+/// How a year compares with the years before it (`years`: year and average, in order), from
+/// the averages of its months (`months`: first day and average) and the stored days
+pub fn compare_year(
+    years: &[(i16, f64)],
+    months: &[(Date, f64)],
+    days: &[DayStat],
+    year: i16,
+) -> Option<Value> {
+    let &(_, avg) = years.iter().find(|y| y.0 == year)?;
+    let in_year: Vec<&DayStat> = days.iter().filter(|d| d.date.year() == year).collect();
+    let last = in_year.last()?.date;
+    // The same days of another year: 1 January up to the day this year has reached, so that a
+    // year that is not over is compared with as much of the other one
+    let same_days = |y: i16| -> Vec<&DayStat> {
+        days.iter()
+            .filter(|d| {
+                d.date.year() == y && (d.date.month(), d.date.day()) <= (last.month(), last.day())
+            })
+            .collect()
+    };
+    let negative = |days: &[&DayStat]| days.iter().filter(|d| d.min < 0.0).count();
+    let before: Vec<(i16, f64)> = years.iter().filter(|y| y.0 < year).copied().collect();
+    let prev = before.iter().find(|y| y.0 == year - 1);
+    let prev_same = same_days(year - 1);
+    let since = |high: bool| {
+        let hit = before
+            .iter()
+            .rev()
+            .find(|y| if high { y.1 >= avg } else { y.1 <= avg });
+        match hit {
+            Some(y) => json!({ "year": y.0, "years": year - y.0 }),
+            None => json!({ "year": null, "years": before.len(), "record": true }),
+        }
+    };
+    let pick_day =
+        |d: Option<&&DayStat>| d.map(|d| json!({ "date": d.date.to_string(), "avg": r3(d.avg) }));
+    let in_months: Vec<&(Date, f64)> = months.iter().filter(|m| m.0.year() == year).collect();
+    let month_json =
+        |m: &&(Date, f64)| json!({ "month": m.0.strftime("%Y-%m").to_string(), "avg": r3(m.1) });
+    Some(json!({
+        "avg": r3(avg),
+        "days": in_year.len(),
+        "first_day": in_year.first().map(|d| d.date.to_string()),
+        "last_day": last.to_string(),
+        "cheapest_day": pick_day(in_year.iter().min_by(|a, b| a.avg.total_cmp(&b.avg))),
+        "priciest_day": pick_day(in_year.iter().max_by(|a, b| a.avg.total_cmp(&b.avg))),
+        "min": in_year.iter().map(|d| d.min).min_by(f64::total_cmp).map(r3),
+        "max": in_year.iter().map(|d| d.max).max_by(f64::total_cmp).map(r3),
+        "cheapest_month": in_months.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(month_json),
+        "priciest_month": in_months.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(month_json),
+        "months": in_months.iter().map(month_json).collect::<Vec<_>>(),
+        "negative_days": negative(&in_year),
+        "prev_year": prev.map(|y| change(avg, y.1)),
+        "prev_year_same_days": (!prev_same.is_empty()).then(|| {
+            let avgs: Vec<f64> = prev_same.iter().map(|d| d.avg).collect();
+            let mut v = change(avg, mean(&avgs).unwrap_or_default());
+            if let Some(o) = v.as_object_mut() {
+                o.insert("days".into(), json!(prev_same.len()));
+                o.insert("negative_days".into(), json!(negative(&prev_same)));
+            }
+            v
+        }),
+        "high_since": since(true),
+        "low_since": since(false),
+        "years": before
+            .iter()
+            .map(|y| json!({
+                "year": y.0,
+                "avg": r3(y.1),
+                "days": days.iter().filter(|d| d.date.year() == y.0).count(),
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// Averages of a zone per `grouping` from the start of the history: the local date each
+/// period starts at, and its average
+async fn averages(
+    app: &crate::App,
+    c: &Country,
+    a: &Area,
+    grouping: Grouping,
+) -> anyhow::Result<Vec<(Date, f64)>> {
+    let tz = c.timezone();
+    let from = day_range(&tz, app.cfg.history_start).0;
+    let rows = data::spot_grouped(
+        app,
+        a.name,
+        from,
+        history_end(&tz),
+        grouping,
+        &IntervalMode::Prefer(c.interval.into()),
+        tz.clone(),
+        None,
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| Some((local_date(&tz, r.time?), r.price)))
+        .collect())
+}
+
+async fn zone_year(
+    app: &crate::App,
+    c: &Country,
+    a: &Area,
+    year: i16,
+) -> anyhow::Result<Option<Value>> {
+    let years: Vec<(i16, f64)> = averages(app, c, a, Grouping::Yearly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.year(), avg))
+        .collect();
+    let months: Vec<(Date, f64)> = averages(app, c, a, Grouping::Monthly)
+        .await?
+        .into_iter()
+        .map(|(d, avg)| (d.first_of_month(), avg))
+        .collect();
+    let days = history(app, c, a).await?;
+    let Some(mut v) = compare_year(&years, &months, &days, year) else {
+        return Ok(None);
+    };
+    let o = v.as_object_mut().expect("object");
+    o.insert("area".into(), json!(a.name));
+    o.insert("long".into(), json!(a.long));
+    o.insert("country".into(), json!(c.id));
+    Ok(Some(v))
+}
+
+#[derive(Deserialize, Default)]
+pub struct YearQuery {
+    /// `YYYY`; default this year (market time)
+    year: Option<String>,
+    area: Option<String>,
+    country: Option<String>,
+}
+
+/// `GET /api/v2/local/year[?year=YYYY][&area=SE3|country=sv]`: every zone's average of the
+/// year (so far), compared with earlier years
+pub async fn year(State(st): State<WebState>, Query(q): Query<YearQuery>) -> Response {
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let this_year = today(&market_tz()).year();
+    let first_year = st.app.cfg.history_start.year();
+    let year = match q.year.as_deref().map(str::trim) {
+        None | Some("") => this_year,
+        // Only years there can be prices for; every other year is the same empty answer
+        Some(y) => match y.parse::<i16>() {
+            Ok(y) if (first_year..=this_year).contains(&y) => y,
+            _ => return bad(&format!("Year must be from {first_year} to {this_year}")),
+        },
+    };
+    let mut zones = vec![];
+    for c in COUNTRIES {
+        if sc.is_some_and(|s| s.0.id != c.id) {
+            continue;
+        }
+        for a in c.areas {
+            if sc.and_then(|s| s.1).is_some_and(|x| x.name != a.name) {
+                continue;
+            }
+            match zone_year(&st.app, c, a, year).await {
+                Ok(Some(z)) => zones.push(z),
+                Ok(None) => {}
+                Err(e) => return failed(e),
+            }
+        }
+    }
+    let pick = |z: Option<&Value>| z.map(|z| json!({ "area": z["area"], "avg": z["avg"] }));
+    let avg = |z: &&Value| z["avg"].as_f64().unwrap_or(f64::NAN);
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "year": year,
+            "unit": "EUR/MWh",
+            "overview": {
+                "zones": zones.len(),
+                "cheapest": pick(zones.iter().min_by(|a, b| avg(a).total_cmp(&avg(b)))),
+                "priciest": pick(zones.iter().max_by(|a, b| avg(a).total_cmp(&avg(b)))),
+            },
+            "data": zones,
+        }),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +1144,394 @@ async fn outlook_zones(
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Weather
+// ---------------------------------------------------------------------------
+
+fn weather_day_json(d: &crate::weather::Day) -> Value {
+    json!({
+        "date": d.date.to_string(),
+        "complete": d.complete,
+        "hours": d.hours,
+        "resolution_hours": d.resolution,
+        "temperature_c": { "avg": r1(d.temp_avg), "min": r1(d.temp_min), "max": r1(d.temp_max) },
+        "wind_ms": { "avg": d.wind_avg.map(r1), "max": d.wind_max.map(r1) },
+        "precipitation_mm": d.precipitation.map(r1),
+        "cloud_pct": d.cloud.map(f64::round),
+    })
+}
+
+/// The weather of `date` in a zone from its stored days: the day itself, how its average
+/// temperature compares with the complete days before it, and the days after it
+pub fn weather_zone(days: &[crate::weather::Day], date: Date) -> Value {
+    use crate::weather::Day;
+    let day = days.iter().find(|d| d.date == date);
+    let before: Vec<&Day> = days
+        .iter()
+        .filter(|d| d.date < date && d.complete)
+        .collect();
+    let history = day.filter(|d| d.complete).map(|day| {
+        // Differences are those of the rounded values, as a reader would work them out
+        let avg = r1(day.temp_avg);
+        let diff = |base: f64| r1(avg - r1(base));
+        let last = |n: i64, at_least: usize| {
+            let from = add_days(date, -n);
+            let temps: Vec<f64> = before
+                .iter()
+                .filter(|d| d.date >= from)
+                .map(|d| d.temp_avg)
+                .collect();
+            mean(&temps)
+                .filter(|_| temps.len() >= at_least)
+                .map(|m| json!({ "temperature_c": r1(m), "diff_c": diff(m), "days": temps.len() }))
+        };
+        let since = |colder: bool| {
+            let hit = before.iter().rev().find(|d| {
+                if colder {
+                    r1(d.temp_avg) <= avg
+                } else {
+                    r1(d.temp_avg) >= avg
+                }
+            });
+            match hit {
+                Some(d) => json!({
+                    "date": d.date.to_string(),
+                    "days": (date - d.date).get_days(),
+                    "temperature_c": r1(d.temp_avg),
+                }),
+                None => json!({ "date": null, "days": before.len(), "record": true }),
+            }
+        };
+        json!({
+            "days": before.len(),
+            "first": before.first().map(|d| d.date.to_string()),
+            "prev_day": before
+                .last()
+                .filter(|d| d.date == add_days(date, -1))
+                .map(|d| json!({ "temperature_c": r1(d.temp_avg), "diff_c": diff(d.temp_avg) })),
+            "prev_7_days": last(7, 4),
+            "prev_30_days": last(30, 20),
+            "coldest_since": (!before.is_empty()).then(|| since(true)),
+            "warmest_since": (!before.is_empty()).then(|| since(false)),
+        })
+    });
+    json!({
+        "day": day.map(weather_day_json),
+        "history": history,
+        "ahead": days
+            .iter()
+            .filter(|d| d.date > date)
+            .map(weather_day_json)
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`: the weather forecast
+/// from MET Norway for a local day of every zone (default tomorrow, CET), compared with the
+/// days before it, and the days after it as far as the forecast reaches
+pub async fn weather(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Response {
+    use crate::db::queries;
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let now = now_ms();
+    let date = match q.day.as_deref().map(str::trim) {
+        None | Some("") => add_days(today(&market_tz()), 1),
+        Some(d) => match d.parse::<Date>() {
+            Ok(d) => d,
+            Err(_) => return bad("Day must be YYYY-MM-DD"),
+        },
+    };
+    let zones: Vec<(&'static Country, &'static Area)> = COUNTRIES
+        .iter()
+        .flat_map(|c| c.areas.iter().map(move |a| (c, a)))
+        .filter(|(c, a)| match sc {
+            Some((sc, Some(sa))) => sc.id == c.id && sa.name == a.name,
+            Some((sc, None)) => sc.id == c.id,
+            None => true,
+        })
+        .collect();
+    let loaded = st
+        .app
+        .db
+        .run(move |c| {
+            let mut out = vec![];
+            for (country, area) in zones {
+                out.push((country, area, queries::weather_days(c, area.name)?));
+            }
+            Ok((out, queries::last_successful_run(c, "weather")?))
+        })
+        .await;
+    let (zones, updated) = match loaded {
+        Ok(v) => v,
+        Err(e) => return failed(e),
+    };
+    let data: Vec<Value> = zones
+        .iter()
+        .map(|(c, a, days)| {
+            let mut zone = json!({
+                "area": a.name,
+                "long": a.long,
+                "country": c.id,
+                // A day that has not ended in the zone is a forecast, an earlier one the last
+                // forecast made for each of its hours
+                "forecast": date >= local_date(&c.timezone(), now),
+                "points": crate::weather::points(a.name)
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "lat": p.lat, "lon": p.lon, "weight": p.weight }))
+                    .collect::<Vec<_>>(),
+            });
+            if let (Some(zone), Value::Object(weather)) =
+                (zone.as_object_mut(), weather_zone(days, date))
+            {
+                zone.extend(weather);
+            }
+            zone
+        })
+        .collect();
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "day": date.to_string(),
+            "source": crate::weather::SOURCE,
+            "license": crate::weather::LICENSE,
+            "unit": { "temperature": "°C", "wind": "m/s", "precipitation": "mm", "cloud": "%" },
+            "updated": updated,
+            "data": data,
+        }),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Transmission
+// ---------------------------------------------------------------------------
+
+/// Notices this far back count for `highest_stated_mw`
+const TRANSMISSION_BACK_DAYS: i64 = 90;
+/// Notices that start this long after the day are listed under `ahead`
+const TRANSMISSION_AHEAD_DAYS: i64 = 14;
+
+fn min_max(min: Option<f64>, max: Option<f64>) -> Value {
+    match (min, max) {
+        (Some(min), Some(max)) => json!({ "min": r1(min), "max": r1(max) }),
+        _ => Value::Null,
+    }
+}
+
+/// One direction of a border on the day `[day.0, day.1)`, from every stored notice of the
+/// direction and its scheduled exchange in the day (`(start of the hour, MW)`). `None` without
+/// a notice in the day or in the [`TRANSMISSION_AHEAD_DAYS`] days after it.
+pub fn transmission_direction(
+    notices: &[&crate::transmission::Notice],
+    day: (i64, i64),
+    schedule: &[(i64, f64)],
+) -> Option<Value> {
+    use crate::transmission::{self as tr, Notice};
+    fn kind(n: &Notice) -> Option<&str> {
+        n.business_type.as_deref().map(tr::kind)
+    }
+    fn asset_type(n: &Notice) -> Option<&str> {
+        n.asset_type.as_deref().map(tr::asset_type_description)
+    }
+    let today: Vec<&Notice> = notices
+        .iter()
+        .copied()
+        .filter(|n| n.stated(day.0, day.1).is_some())
+        .collect();
+    let ahead_end = day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS;
+    let ahead: Vec<&Notice> = notices
+        .iter()
+        .copied()
+        .filter(|n| n.start >= day.1 && n.start < ahead_end)
+        .collect();
+    if today.is_empty() && ahead.is_empty() {
+        return None;
+    }
+    let highest = tr::highest(notices.iter().copied());
+    let day_json = tr::day(&today, day.0, day.1, schedule).map(|d| {
+        let mut list: Vec<(&Notice, tr::Stated)> = today
+            .iter()
+            .filter_map(|n| Some((*n, n.stated(day.0, day.1)?)))
+            .collect();
+        // The notice that states the least first
+        list.sort_by(|a, b| a.1.min.total_cmp(&b.1.min).then(a.0.start.cmp(&b.0.start)));
+        let list: Vec<Value> = list
+            .into_iter()
+            .map(|(n, s)| {
+                let overall = n.stated_overall();
+                json!({
+                    "id": n.mrid,
+                    "revision": n.revision,
+                    "published": n.published,
+                    "type": kind(n),
+                    "asset": n.asset,
+                    "asset_type": asset_type(n),
+                    "location": n.location,
+                    "start": n.start,
+                    "end": n.end,
+                    "available_mw": min_max(Some(s.min), Some(s.max)),
+                    "hours": s.hours,
+                    "available_mw_whole_notice": min_max(
+                        overall.map(|o| o.min),
+                        overall.map(|o| o.max),
+                    ),
+                    "reason_code": n.reason_code,
+                    "reason": n.reason_text,
+                })
+            })
+            .collect();
+        json!({
+            "available_mw": min_max(Some(d.available_mw.min), Some(d.available_mw.max)),
+            "hours": d.available_mw.hours,
+            "hours_at_min": d.hours_at_min,
+            "below_highest_mw": highest.map(|h| r1((h - d.available_mw.min).max(0.0))),
+            "scheduled": d.scheduled.map(|s| json!({
+                "hours": s.hours,
+                "max_mw": r1(s.max_mw),
+                "hours_above_available": s.hours_above_available,
+            })),
+            "notices": list,
+        })
+    });
+    let ahead: Vec<Value> = tr::works(&ahead)
+        .into_iter()
+        .map(|w| {
+            json!({
+                "asset": w.first.asset,
+                "asset_type": asset_type(w.first),
+                "type": kind(w.first),
+                "start": w.start,
+                "end": w.end,
+                "notices": w.notices,
+                "available_mw": min_max(w.min, w.max),
+            })
+        })
+        .collect();
+    Some(json!({
+        "highest_stated_mw": highest.map(r1),
+        "day": day_json,
+        "ahead": ahead,
+    }))
+}
+
+/// `GET /api/v2/local/transmission[?day=YYYY-MM-DD][&area=SE3|country=sv]`: lines, cables and
+/// stations between zones that are out on a day in market time (default tomorrow) or in the two
+/// weeks after it, per zone and direction, with the capacity ENTSO-e says stays available
+pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>) -> Response {
+    use crate::db::queries;
+    let sc = match scope(q.area.as_deref(), q.country.as_deref()) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let tz = market_tz();
+    let date = match q.day.as_deref().map(str::trim) {
+        None | Some("") => add_days(today(&tz), 1),
+        Some(d) => match d.parse::<Date>() {
+            Ok(d) => d,
+            Err(_) => return bad("Day must be YYYY-MM-DD"),
+        },
+    };
+    let (from, last) = day_range(&tz, date);
+    let day = (from, last + 1);
+    let loaded = async {
+        let plan = data::outlook_plan(&st.app, day.0, day.1).await?;
+        let (notices, updated) = st
+            .app
+            .db
+            .run(move |c| {
+                Ok((
+                    queries::transmission_notices(
+                        c,
+                        day.0 - TRANSMISSION_BACK_DAYS * DAY_MS,
+                        day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS,
+                    )?,
+                    queries::last_successful_run(c, "transmission")?,
+                ))
+            })
+            .await?;
+        anyhow::Ok((plan, notices, updated))
+    }
+    .await;
+    let (plan, notices, updated) = match loaded {
+        Ok(v) => v,
+        Err(e) => return failed(e),
+    };
+    let mut by_direction: BTreeMap<(&str, &str), Vec<&crate::transmission::Notice>> =
+        BTreeMap::new();
+    for (f, t, n) in &notices {
+        by_direction.entry((f, t)).or_default().push(n);
+    }
+    let direction = |from: &str, to: &str| -> Option<Value> {
+        let schedule: Vec<(i64, f64)> = plan
+            .schedule
+            .directions
+            .iter()
+            .find(|d| d.from == from && d.to == to)
+            .map(|d| {
+                plan.schedule
+                    .times
+                    .iter()
+                    .zip(&d.values)
+                    .filter(|(t, _)| **t >= day.0 && **t < day.1)
+                    .filter_map(|(t, v)| Some((*t, (*v)?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        transmission_direction(by_direction.get(&(from, to))?, day, &schedule)
+    };
+    let mut out = vec![];
+    for c in COUNTRIES {
+        if sc.is_some_and(|s| s.0.id != c.id) {
+            continue;
+        }
+        for a in c.areas {
+            if sc.and_then(|s| s.1).is_some_and(|x| x.name != a.name) {
+                continue;
+            }
+            let mut borders = vec![];
+            for n in neighbours(a.name) {
+                for (label, f, t) in [("export", a.name, n), ("import", n, a.name)] {
+                    if let Some(Value::Object(d)) = direction(f, t) {
+                        let mut b = json!({
+                            "neighbour": n,
+                            "direction": label,
+                            "from": f,
+                            "to": t,
+                        });
+                        if let Some(b) = b.as_object_mut() {
+                            b.extend(d);
+                        }
+                        borders.push(b);
+                    }
+                }
+            }
+            out.push(json!({
+                "area": a.name,
+                "long": a.long,
+                "country": c.id,
+                "borders": borders,
+            }));
+        }
+    }
+    reply(
+        StatusCode::OK,
+        json!({
+            "status": "ok",
+            "day": date.to_string(),
+            "from": day.0,
+            "to": day.1,
+            "source": crate::transmission::SOURCE,
+            "unit": "MW",
+            "highest_stated_days": TRANSMISSION_BACK_DAYS,
+            "ahead_days": TRANSMISSION_AHEAD_DAYS,
+            "updated": updated,
+            "data": out,
+        }),
+    )
+}
+
 /// How much of the installed wind and solar capacity produces now: `{"wind": {"now_mw",
 /// "installed_mw", "pct"}}` for the types with installed capacity and a current value
 pub fn utilization(installed: Option<&[(String, f64)]>, mix: Option<&[(String, f64)]>) -> Value {
@@ -1041,6 +1616,73 @@ mod tests {
         assert_eq!(v["cheapest_day"]["date"], "2025-12-01");
         assert_eq!(v["max"], 120.0);
         assert!(compare_month(&months, &days, date(2027, 1, 1)).is_none());
+    }
+
+    #[test]
+    fn year_compared_with_earlier_years() {
+        let years = [(2022, 130.0), (2023, 60.0), (2024, 40.0), (2025, 55.0)];
+        let months = [
+            (date(2024, 12, 1), 45.0),
+            (date(2025, 1, 1), 70.0),
+            (date(2025, 2, 1), 40.0),
+        ];
+        // 1-3 January and 1 February of both years; a day with a negative price in each
+        let mut days: Vec<DayStat> = [date(2024, 1, 1), date(2025, 1, 1)]
+            .into_iter()
+            .flat_map(|d| {
+                (0..3)
+                    .map(move |i| stat(add_days(d, i), 30.0 + 10.0 * i as f64))
+                    .chain([stat(add_days(d, 31), 80.0), stat(add_days(d, 300), 20.0)])
+            })
+            .filter(|d| d.date < date(2025, 3, 1))
+            .collect();
+        days[1].min = -5.0;
+        days[2].min = -1.0;
+        days[4].min = -3.0; // 2024-10-27, later in the year than 2025 has reached
+        days[5].min = -0.1;
+        let v = compare_year(&years, &months, &days, 2025).unwrap();
+        assert_eq!(v["avg"], 55.0);
+        assert_eq!(
+            (&v["days"], &v["last_day"]),
+            (&json!(4), &json!("2025-02-01"))
+        );
+        assert_eq!(v["prev_year"]["pct"], 37.5);
+        // The same days of 2024: 30, 40, 50 and 80
+        assert_eq!(v["prev_year_same_days"]["avg"], 50.0);
+        assert_eq!(v["prev_year_same_days"]["days"], 4);
+        assert_eq!(
+            (
+                &v["negative_days"],
+                &v["prev_year_same_days"]["negative_days"]
+            ),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(v["high_since"], json!({ "year": 2023, "years": 2 }));
+        assert_eq!(v["low_since"], json!({ "year": 2024, "years": 1 }));
+        assert_eq!(
+            v["priciest_month"],
+            json!({ "month": "2025-01", "avg": 70.0 })
+        );
+        assert_eq!(v["months"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["priciest_day"],
+            json!({ "date": "2025-02-01", "avg": 80.0 })
+        );
+        assert_eq!(v["min"], -0.1);
+        assert_eq!(
+            v["years"][2],
+            json!({ "year": 2024, "avg": 40.0, "days": 5 })
+        );
+        // The most expensive year of them all, and a year without prices
+        let v = compare_year(&years, &months, &days, 2022).unwrap_or_default();
+        assert!(v.is_null(), "2022 has no days stored: {v}");
+        let all = [(2024, 40.0), (2025, 55.0)];
+        let v = compare_year(&all, &months, &days, 2025).unwrap();
+        assert_eq!(
+            v["high_since"],
+            json!({ "year": null, "years": 1, "record": true })
+        );
+        assert!(compare_year(&years, &months, &days, 2026).is_none());
     }
 
     #[test]

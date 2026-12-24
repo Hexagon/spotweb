@@ -4,6 +4,11 @@
 //! Loads are single-flight per key: when a key is missing or expired, the first caller
 //! runs the loader and concurrent callers for the same key wait for its result instead
 //! of running the same query. Errors are passed to the waiters but never cached.
+//!
+//! A realm holds at most [`MAX_ENTRIES_PER_REALM`] entries and [`MAX_BYTES_PER_REALM`] bytes.
+//! The bytes are the keys plus what the caller says a value weighs
+//! ([`Cache::get_or_load_weighed`]); loaders whose keys come from request parameters give a
+//! weight, so requests cannot grow the cache without bound.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -24,6 +29,8 @@ struct Entry {
     at: Instant,
     /// Insertion order, used to evict the oldest entries when a realm is full
     seq: u64,
+    /// Bytes counted against the realm: the key, the stated weight of the value and some overhead
+    weight: usize,
     value: Value,
 }
 
@@ -31,6 +38,8 @@ struct Entry {
 struct Realm {
     entries: HashMap<String, Entry>,
     inflight: HashMap<String, Flight>,
+    /// Sum of the entries' weights
+    bytes: usize,
     /// Bumped by `invalidate`, so a load started before it is not stored afterwards
     generation: u64,
 }
@@ -47,6 +56,15 @@ pub struct Cache {
 }
 
 pub const MAX_ENTRIES_PER_REALM: usize = 5000;
+
+/// Most bytes (keys and stated value weights) one realm holds
+pub const MAX_BYTES_PER_REALM: usize = 32 * 1024 * 1024;
+
+/// A value weighing more than this is returned but not stored
+const MAX_ENTRY_BYTES: usize = MAX_BYTES_PER_REALM / 8;
+
+/// Counted for every entry on top of its key and value: the map slot and the entry itself
+const ENTRY_OVERHEAD: usize = 96;
 
 /// What a caller should do after looking at the cache
 enum Step {
@@ -83,6 +101,8 @@ impl Cache {
         Self::default()
     }
 
+    /// [`Cache::get_or_load_weighed`] for values that are small or whose keys do not come
+    /// from request parameters: only the key counts against the realm's bytes.
     pub async fn get_or_load<T, F, Fut>(
         &self,
         realm: &'static str,
@@ -92,6 +112,25 @@ impl Cache {
     ) -> anyhow::Result<Arc<T>>
     where
         T: Send + Sync + 'static,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = anyhow::Result<T>>,
+    {
+        self.get_or_load_weighed(realm, key, ttl, |_| 0, load).await
+    }
+
+    /// The cached value of `key`, or the result of `load`, which is then cached for `ttl`.
+    /// `weigh` gives the approximate size of a loaded value in bytes.
+    pub async fn get_or_load_weighed<T, W, F, Fut>(
+        &self,
+        realm: &'static str,
+        key: String,
+        ttl: Duration,
+        weigh: W,
+        load: F,
+    ) -> anyhow::Result<Arc<T>>
+    where
+        T: Send + Sync + 'static,
+        W: FnOnce(&T) -> usize,
         F: FnOnce() -> Fut,
         Fut: Future<Output = anyhow::Result<T>>,
     {
@@ -155,21 +194,33 @@ impl Cache {
                 return Err(e);
             }
         };
+        let weight = key
+            .len()
+            .saturating_add(weigh(&value))
+            .saturating_add(ENTRY_OVERHEAD);
         {
             let mut guard = self.inner.lock();
             let state = &mut *guard;
             let r = state.realms.entry(realm).or_default();
-            // Skip storing a value loaded from data that was replaced meanwhile
-            if r.generation == generation {
-                if r.entries.len() >= MAX_ENTRIES_PER_REALM && !r.entries.contains_key(&key) {
-                    evict(&mut r.entries, ttl);
+            // Skip storing a value loaded from data that was replaced meanwhile, and one too
+            // large to be worth the room
+            if r.generation == generation && weight <= MAX_ENTRY_BYTES {
+                if let Some(old) = r.entries.remove(&key) {
+                    r.bytes = r.bytes.saturating_sub(old.weight);
+                }
+                if r.entries.len() >= MAX_ENTRIES_PER_REALM
+                    || r.bytes.saturating_add(weight) > MAX_BYTES_PER_REALM
+                {
+                    r.bytes = evict(&mut r.entries, ttl, weight);
                 }
                 state.seq += 1;
+                r.bytes += weight;
                 r.entries.insert(
                     key.clone(),
                     Entry {
                         at: Instant::now(),
                         seq: state.seq,
+                        weight,
                         value: value.clone() as Value,
                     },
                 );
@@ -179,10 +230,22 @@ impl Cache {
         Ok(value)
     }
 
+    /// Entries in all realms, to check that requests share them
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .realms
+            .values()
+            .map(|r| r.entries.len())
+            .sum()
+    }
+
     pub fn invalidate(&self, realm: &str) {
         let mut guard = self.inner.lock();
         if let Some(r) = guard.realms.get_mut(realm) {
             r.entries.clear();
+            r.bytes = 0;
             // Loads already running read the old data: let new callers start fresh ones
             r.inflight.clear();
             r.generation += 1;
@@ -196,18 +259,31 @@ fn downcast<T: Send + Sync + 'static>(v: Value) -> anyhow::Result<Arc<T>> {
         .map_err(|_| anyhow::anyhow!("cache value has unexpected type"))
 }
 
-/// Make room in a full realm: drop expired entries, then the oldest ones until the
-/// realm is at 90 % of its capacity, so eviction does not run on every insert.
-fn evict(entries: &mut HashMap<String, Entry>, ttl: Duration) {
+/// Make room in a full realm for an entry of `incoming` bytes: drop expired entries, then
+/// the oldest ones until the realm is at 90 % of its capacity, in entries and in bytes, so
+/// eviction does not run on every insert. Returns the bytes left in the realm.
+fn evict(entries: &mut HashMap<String, Entry>, ttl: Duration, incoming: usize) -> usize {
     entries.retain(|_, e| e.at.elapsed() < ttl);
-    let target = MAX_ENTRIES_PER_REALM * 9 / 10;
-    if entries.len() <= target {
-        return;
+    let max_entries = MAX_ENTRIES_PER_REALM * 9 / 10;
+    let max_bytes = (MAX_BYTES_PER_REALM / 10 * 9).saturating_sub(incoming);
+    let mut bytes: usize = entries.values().map(|e| e.weight).sum();
+    if entries.len() <= max_entries && bytes <= max_bytes {
+        return bytes;
     }
-    let mut seqs: Vec<u64> = entries.values().map(|e| e.seq).collect();
-    let remove = seqs.len() - target;
-    let (_, &mut cutoff, _) = seqs.select_nth_unstable(remove - 1);
+    let mut oldest: Vec<(u64, usize)> = entries.values().map(|e| (e.seq, e.weight)).collect();
+    oldest.sort_unstable_by_key(|e| e.0);
+    let mut left = oldest.len();
+    let mut cutoff = 0;
+    for (seq, weight) in oldest {
+        if left <= max_entries && bytes <= max_bytes {
+            break;
+        }
+        cutoff = seq;
+        left -= 1;
+        bytes -= weight;
+    }
     entries.retain(|_, e| e.seq > cutoff);
+    bytes
 }
 
 #[cfg(test)]
@@ -345,5 +421,84 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*v, usize::MAX);
+    }
+
+    #[tokio::test]
+    async fn bytes_are_bounded() {
+        let c = Cache::new();
+        let size = 1024 * 1024;
+        let n = MAX_BYTES_PER_REALM / size + 8;
+        for i in 0..n {
+            c.get_or_load_weighed(
+                "r",
+                format!("k{i}"),
+                TTL,
+                |v: &Vec<u8>| v.len(),
+                || async move { Ok(vec![0u8; size]) },
+            )
+            .await
+            .unwrap();
+            let g = c.inner.lock();
+            let r = &g.realms["r"];
+            assert!(r.bytes <= MAX_BYTES_PER_REALM, "{} bytes", r.bytes);
+            assert_eq!(r.bytes, r.entries.values().map(|e| e.weight).sum::<usize>());
+        }
+        // The newest entry is still cached, the oldest was evicted
+        let cached = |k: String| {
+            let c = c.clone();
+            async move {
+                c.get_or_load_weighed("r", k, TTL, |v: &Vec<u8>| v.len(), || async { Ok(vec![]) })
+                    .await
+                    .unwrap()
+                    .len()
+            }
+        };
+        assert_eq!(cached(format!("k{}", n - 1)).await, size);
+        assert_eq!(cached("k0".into()).await, 0);
+        // Long keys count too
+        for i in 0..40 {
+            let key = format!("{i}{}", "x".repeat(size));
+            c.get_or_load("keys", key, TTL, || async { Ok(0u8) })
+                .await
+                .unwrap();
+        }
+        assert!(c.inner.lock().realms["keys"].bytes <= MAX_BYTES_PER_REALM);
+        // A replaced entry (here: always expired) is counted once, and an invalidated realm is empty
+        for _ in 0..3 {
+            c.get_or_load_weighed(
+                "one",
+                "k".into(),
+                Duration::ZERO,
+                |_| 1000,
+                || async { Ok(0u8) },
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            c.inner.lock().realms["one"].bytes,
+            1 + 1000 + ENTRY_OVERHEAD
+        );
+        c.invalidate("one");
+        assert_eq!(c.inner.lock().realms["one"].bytes, 0);
+    }
+
+    #[tokio::test]
+    async fn oversized_values_are_not_stored() {
+        let c = Cache::new();
+        for expected in [1u8, 2] {
+            let v = c
+                .get_or_load_weighed(
+                    "r",
+                    "k".into(),
+                    TTL,
+                    |_| MAX_ENTRY_BYTES + 1,
+                    || async move { Ok(expected) },
+                )
+                .await
+                .unwrap();
+            assert_eq!(*v, expected);
+        }
+        assert_eq!(c.inner.lock().realms["r"].bytes, 0);
     }
 }

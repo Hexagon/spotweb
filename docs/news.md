@@ -24,11 +24,17 @@ language gets `noindex, follow`.
 
 News can only be loaded on the server itself. Set `SPOTWEB_NEWS_BIND` to a loopback address and spotweb starts a
 second, local listener there with the write routes. Other addresses are refused at startup, and the public port has
-no write routes at all. With `SPOTWEB_NEWS_TOKEN` set, requests also need `Authorization: Bearer <token>`.
+no write routes at all.
+
+Every write, and everything under `/api/v2/local/`, needs `Authorization: Bearer <token>` with the token in
+`SPOTWEB_NEWS_TOKEN` (at least 16 characters, for example from `openssl rand -hex 32`). Loopback alone is not
+enough: any process of any user on the machine can reach it. Without a token, or with a shorter one, the site
+starts as usual but the news service answers `503` and says so in the log. Keep the token where only spotweb and
+the writer's user can read it.
 
 ```sh
 SPOTWEB_NEWS_BIND=127.0.0.1:6001
-SPOTWEB_NEWS_TOKEN=some-long-random-string   # optional
+SPOTWEB_NEWS_TOKEN=some-long-random-string
 ```
 
 ### `POST /api/v2/news` (local service)
@@ -102,8 +108,11 @@ Everything a writer needs is in the public API, which it can read locally (`http
 `/api/v2/cheapest`, `/api/v2/flows`, `/api/v2/reservoirs`, `/api/v2/forecast` (forecasts per hour), `/api/v2/month`, `/api/v2/status` (data freshness) and `/api/v2/news`
 (what has already been written, with its facts).
 
+Everything is from ENTSO-E and ECB except the weather (`/api/v2/local/weather`), which is from MET Norway and has
+to be credited to them in a text that uses it.
+
 The local news service also has a closed API under `/api/v2/local/` with views of the same data that are easier to
-write from. It is only served there (never on the public port) and needs the token when `SPOTWEB_NEWS_TOKEN` is set.
+write from. It is only served there (never on the public port) and needs the token in `SPOTWEB_NEWS_TOKEN`.
 Prices are EUR/MWh, power MW, times ms since the epoch. Bad parameters (an unknown zone, a bad date) give `400`.
 
 #### `GET /api/v2/local/day[?day=YYYY-MM-DD][&area=SE3|country=sv]`
@@ -193,6 +202,79 @@ sometimes not complete until 14:00). It is trade between the zones, not the phys
 - `missing`: neighbours without a schedule for the day. `net` leaves them out, so do not call it the zone's total
   when the list is not empty
 
+#### `GET /api/v2/local/transmission[?day=YYYY-MM-DD][&area=SE3|country=sv]`
+
+Lines, cables, transformers and stations between the zones that are out of service on a day (default tomorrow, CET) or
+start to be in the 14 days after it (`ahead_days`), from what the grid operators report to ENTSO-E (A78). The job
+`transmission` fetches it at 06:15 and 11:15 (`updated` is the last run), so a fault reported later is not included.
+
+**A notice states the capacity that stays available in one direction of a border, not what is lost**, and it does not
+say what the capacity normally is. Read it with care:
+
+- A notice with the same value all the time may state the full capacity: it then reduces nothing. `below_highest_mw`
+  is the only measure of a reduction, and it compares with the most any notice of the direction has stated in the last
+  90 days (`highest_stated_mw`), which is a hint and not an official capacity
+- `0` can be a value that has not been set yet, for a work far ahead. `scheduled` tells when the market disagrees
+- `asset` is often missing, and can be a line inside a country that limits the border, not the cable itself. Do not
+  write that a named cable is out unless the name says so
+- A work is often one notice per day, and the two directions of a border are reported separately
+
+Per zone, `borders` has an entry per neighbour and direction with something to tell (`neighbour`, `direction`:
+`export` out of the zone or `import` into it, `from`, `to`), empty when nothing is reported:
+
+- `highest_stated_mw`: see above
+- `day`, `null` when no notice covers the day:
+  - `available_mw`: `min` and `max` of the lowest capacity any notice states at each time of the day
+  - `hours` a notice covers and `hours_at_min`
+  - `below_highest_mw`: `highest_stated_mw` minus `available_mw.min`
+  - `scheduled`, `null` until the day-ahead schedule (A09) has been fetched (after 13:10): `hours` with both a notice
+    and a schedule, `max_mw` scheduled in them and `hours_above_available`, the hours when more is scheduled than the
+    notices say is available. When that is not 0 the notices do not limit the border the way they read: do not build a
+    news item on them
+  - `notices`, the one that states the least first: `id`, `revision`, `published`, `type` (`planned` or `unplanned`),
+    `asset`, `asset_type` (`AC line`, `DC link`, `Substation`, `Transformer`), `location`, `start`, `end`,
+    `available_mw` (`min`, `max`) and `hours` in the day, `available_mw_whole_notice`, `reason_code` and `reason`
+- `ahead`: works that start after the day, earliest first, the notices of the same asset joined: `asset`,
+  `asset_type`, `type`, `start`, `end`, `notices` (how many) and `available_mw` (`min`, `max`)
+
+#### `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`
+
+The weather of a day (each zone's local day; default tomorrow, CET) from the forecast of
+[MET Norway](https://api.met.no/) (Locationforecast 2.0), the days after it as far as the forecast reaches (about nine
+days) and how the day compares with the days before it. The job `weather` fetches it every third hour (`updated` is
+the last run); it needs `SPOTWEB_PUBLIC_URL` or `SPOTWEB_WEATHER_CONTACT`, and no ENTSO-e token.
+
+**The data is licensed under CC BY 4.0: a text that uses it has to name MET Norway as the source** (`source` and
+`license` in the answer).
+
+Per zone:
+
+- `points`: the towns the zone's weather is read at (`name`, `lat`, `lon`, `weight`). The zone is their weighted
+  average, so it is the weather where most people of the zone live, not that of its whole area (or of its wind farms)
+- `forecast`: `true` while the day has not ended in the zone. An earlier day is the last forecast made for each of its
+  hours, at most a few hours ahead: close to how the day was, but not a measurement
+- `day`, `null` when nothing is stored for it:
+  - `temperature_c`: `avg`, `min` and `max` (two metres above the ground)
+  - `wind_ms`: `avg` and `max` (ten metres above the ground; hours, not gusts)
+  - `precipitation_mm` (sum of the day, `null` when it is not known for all of it) and `cloud_pct` (average)
+  - `hours` covered and `complete` (the whole day, an hour may be missing)
+  - `resolution_hours`: `1` for the first two or three days, then `6`. With `6` the day is four times of the day
+    (00, 06, 12 and 18 UTC): the average holds, but `min` and `max` are not the coldest and warmest of the day
+- `history`, from the complete days stored before the day (`days` of them, from `first`; `null` when the day itself
+  is not complete). The history starts when the weather job first ran, so a "coldest since" cannot reach further back
+  than `first`:
+  - `prev_day`: its average temperature and `diff_c`
+  - `prev_7_days` and `prev_30_days`: the average of those days, `diff_c` and the `days` they have (`null` with fewer
+    than 4 and 20 days)
+  - `coldest_since` and `warmest_since`: the last day at least as cold (as warm), with its `temperature_c` and the
+    `days` since; `record: true` and `date: null` when no day of the history is
+  - when the day is further ahead than tomorrow, the days before it are forecasts too
+- `ahead`: the days after it, each like `day`
+
+A cold day raises the demand for electricity where it is used for heating (the Nordics, France), and a hot one where
+it is used for cooling. The wind here is the wind in the towns: for wind power use the wind forecast in `forecast`
+of `/api/v2/local/zones` and `/api/v2/local/day`, which is in MW, but only for today and tomorrow.
+
 #### `GET /api/v2/local/month[?month=YYYY-MM][&area=SE3|country=sv]`
 
 Also public as `/api/v2/month`. Every zone's average of the month (default this month, CET), so far: the stored days of the month, tomorrow
@@ -207,6 +289,25 @@ included once it is published. Per zone:
   `record: true` when no earlier month comes close; `months` is the number of earlier months stored
 
 `overview` has the cheapest and most expensive zone.
+
+#### `GET /api/v2/local/year[?year=YYYY][&area=SE3|country=sv]`
+
+Every zone's average of the year (default this year, CET), so far: the stored days of the year, tomorrow included
+once it is published. For a look back at the year, and for how the year stands while it runs. Per zone:
+
+- `avg` (all intervals of the year), `min` and `max` (single intervals), `days`, `first_day` and `last_day`
+- `cheapest_day` and `priciest_day` (`date`, `avg`), `cheapest_month` and `priciest_month` (`month`, `avg`) and
+  `months` with the average of every month of the year
+- `negative_days`: days with a negative price in some interval
+- `prev_year`: the average of the whole year before, `diff` and `pct`
+- `prev_year_same_days`: the same days of the year before (1 January up to `last_day`), for a fair comparison of a
+  year that is not over, with the `days` it has and its `negative_days`
+- `high_since` and `low_since`: the last year with an average at least (at most) as high and the `years` since;
+  `record: true` when no earlier year comes close
+- `years`: the earlier years stored (`year`, `avg`, `days`). The first year of the history may not be a whole year:
+  check `days` before calling a year the cheapest or most expensive since it
+
+`overview` has the cheapest and most expensive zone. Years before the history starts and after this year give `400`.
 
 #### Dry run
 

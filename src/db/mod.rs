@@ -290,6 +290,72 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ) WITHOUT ROWID;
     "#,
     ),
+    (
+        13,
+        "weather",
+        // MET Norway Locationforecast per zone (`SE3`, the weighted average of its points).
+        // `weather`: a row per step of `hours` hours (1, or 6 further ahead) from `period`;
+        // hours that have passed keep the last forecast made for them. `weather_day`: the
+        // local days of the zone, kept when the hours are pruned.
+        r#"
+    CREATE TABLE weather (
+        area          TEXT    NOT NULL,
+        period        INTEGER NOT NULL,
+        hours         INTEGER NOT NULL,
+        temperature   REAL    NOT NULL,
+        wind          REAL,
+        precipitation REAL,
+        cloud         REAL,
+        PRIMARY KEY (area, period)
+    ) WITHOUT ROWID;
+    CREATE INDEX weather_period ON weather (period);
+    CREATE TABLE weather_day (
+        area          TEXT    NOT NULL,
+        day           TEXT    NOT NULL,
+        hours         INTEGER NOT NULL,
+        complete      INTEGER NOT NULL,
+        resolution    INTEGER NOT NULL,
+        temp_avg      REAL    NOT NULL,
+        temp_min      REAL    NOT NULL,
+        temp_max      REAL    NOT NULL,
+        wind_avg      REAL,
+        wind_max      REAL,
+        precipitation REAL,
+        cloud         REAL,
+        updated       INTEGER NOT NULL,
+        PRIMARY KEY (area, day)
+    ) WITHOUT ROWID;
+    "#,
+    ),
+    (
+        14,
+        "transmission outages",
+        // ENTSO-e A78 per direction of a border (`from_area` -> `to_area`): a row per TimeSeries
+        // of an active document. `availability` is JSON, `[[start, end, MW], ...]`: the capacity
+        // that stays available, not what is lost.
+        r#"
+    CREATE TABLE transmission_outage (
+        from_area     TEXT    NOT NULL,
+        to_area       TEXT    NOT NULL,
+        mrid          TEXT    NOT NULL,
+        ts            INTEGER NOT NULL,
+        revision      INTEGER,
+        business_type TEXT,
+        published     INTEGER,
+        start_date    INTEGER NOT NULL,
+        end_date      INTEGER NOT NULL,
+        asset         TEXT,
+        asset_type    TEXT,
+        location      TEXT,
+        reason_code   TEXT,
+        reason_text   TEXT,
+        availability  TEXT    NOT NULL,
+        updated       INTEGER NOT NULL,
+        PRIMARY KEY (from_area, to_area, mrid, ts)
+    ) WITHOUT ROWID;
+    CREATE INDEX transmission_outage_dates ON transmission_outage (end_date, start_date);
+    "#,
+    ),
 ];
 
 /// See [`Db::optimize`]

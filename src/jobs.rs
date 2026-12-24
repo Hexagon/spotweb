@@ -32,10 +32,12 @@ pub enum Job {
     Schedules,
     Forecasts,
     Installed,
+    Weather,
+    Transmission,
 }
 
 impl Job {
-    pub const ALL: [Job; 10] = [
+    pub const ALL: [Job; 12] = [
         Job::Currency,
         Job::Prices,
         Job::Load,
@@ -46,6 +48,8 @@ impl Job {
         Job::Schedules,
         Job::Forecasts,
         Job::Installed,
+        Job::Weather,
+        Job::Transmission,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -60,6 +64,8 @@ impl Job {
             Job::Schedules => "schedules",
             Job::Forecasts => "forecasts",
             Job::Installed => "installed",
+            Job::Weather => "weather",
+            Job::Transmission => "transmission",
         }
     }
 
@@ -95,6 +101,12 @@ impl Job {
         const FORECASTS: &[Schedule] = &[at(&[10, 18, 20], &[20])];
         // Yearly data: a request per zone only while this year is missing, and on Mondays
         const INSTALLED: &[Schedule] = &[at(&[4], &[40])];
+        // MET Norway has a new forecast about every hour. Every third hour keeps the hours that
+        // pass close to what the weather was, and is fresh for the news writer (15:16, 20:43)
+        const WEATHER: &[Schedule] = &[at(&[2, 5, 8, 11, 14, 17, 20, 23], &[35])];
+        // Slow, a request per direction of every border: in the morning, when little else
+        // runs, and again before the prices of tomorrow and the news writer (15:16)
+        const TRANSMISSION: &[Schedule] = &[at(&[6, 11], &[15])];
         match self {
             Job::Prices => PRICES,
             Job::Currency => CURRENCY,
@@ -106,6 +118,8 @@ impl Job {
             Job::Schedules => SCHEDULES,
             Job::Forecasts => FORECASTS,
             Job::Installed => INSTALLED,
+            Job::Weather => WEATHER,
+            Job::Transmission => TRANSMISSION,
         }
     }
 
@@ -122,6 +136,8 @@ impl Job {
             Job::Prices => Duration::from_secs(4 * 3600),
             // Two requests per border
             Job::Flows => Duration::from_secs(1800),
+            // A request per direction of every border, 15-40 s each
+            Job::Transmission => Duration::from_secs(3600),
             _ => Duration::from_secs(900),
         }
     }
@@ -137,6 +153,8 @@ impl Job {
             Job::Schedules => &["plan"],
             Job::Forecasts => &["forecast"],
             Job::Installed => &["installed"],
+            // Only read by the local API, which does not cache them
+            Job::Weather | Job::Transmission => &[],
         }
     }
 }
@@ -196,6 +214,8 @@ impl JobLocks {
 /// Result of a job that finished. Areas that failed make it `partial`.
 #[derive(Debug, Default)]
 pub struct Outcome {
+    /// Shown as it is in the public status: counts and words of our own, never the text of an
+    /// error or anything else from outside (use [`crate::secrets::error_class`] for the kind)
     pub message: String,
     pub failures: Vec<AreaFailure>,
     /// Whether any stored data changed. When nothing did, the cache is kept as it is.
@@ -335,7 +355,7 @@ pub async fn wait_until_idle(app: &App, limit: Duration) -> bool {
 }
 
 async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outcome> {
-    if job != Job::Currency && !app.entsoe.has_token() {
+    if !matches!(job, Job::Currency | Job::Weather) && !app.entsoe.has_token() {
         return Ok(Outcome {
             message: "skipped, no ENTSO-e API token (API_TOKEN)".into(),
             ..Default::default()
@@ -352,6 +372,8 @@ async fn run_inner(app: &App, job: Job, scheduled: bool) -> anyhow::Result<Outco
         Job::Schedules => update_schedules(app).await,
         Job::Forecasts => update_forecasts(app).await,
         Job::Installed => update_installed(app).await,
+        Job::Weather => update_weather(app).await,
+        Job::Transmission => update_transmission(app).await,
     }
 }
 
@@ -375,7 +397,11 @@ async fn update_currency(app: &App) -> anyhow::Result<Outcome> {
             }
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "fetching the ECB rate history failed");
-                notes.push(format!("history: {e:#}"));
+                // The summary is public: the kind of error only, the text is in the log
+                notes.push(format!(
+                    "history not read ({})",
+                    crate::secrets::error_class(&format!("{e:#}"))
+                ));
             }
         }
     }
@@ -442,6 +468,13 @@ fn utc_midnight(d: Date) -> anyhow::Result<i64> {
         .as_millisecond())
 }
 
+/// How long to wait before a failed request to ENTSO-e or MET Norway is tried again, `None`
+/// for errors that are not worth another try
+fn retry_delay(e: &anyhow::Error) -> Option<Duration> {
+    let base = area_retry_delay();
+    crate::entsoe::retry_delay(e, base).or_else(|| crate::weather::retry_delay(e, base))
+}
+
 /// One ENTSO-e request with retries for transient errors, followed by the configured pause.
 async fn request<T, F, Fut>(area: &str, what: &str, f: F) -> anyhow::Result<T>
 where
@@ -453,7 +486,7 @@ where
         attempt += 1;
         match f().await {
             Ok(v) => break Ok(v),
-            Err(e) => match crate::entsoe::retry_delay(&e, area_retry_delay()) {
+            Err(e) => match retry_delay(&e) {
                 Some(delay) if attempt <= AREA_RETRIES => {
                     tracing::warn!(
                         area,
@@ -1152,6 +1185,80 @@ async fn update_installed(app: &App) -> anyhow::Result<Outcome> {
 /// Planned values are kept this long, for looking back at how a day was planned
 const PLAN_KEEP_DAYS: i64 = 90;
 
+/// The hours of the weather are kept this long; the days (`weather_day`) are kept for good
+const WEATHER_KEEP_DAYS: i64 = 45;
+
+/// Weather forecasts from MET Norway for every zone: a request per point of the zone (see
+/// [`crate::weather::points`]), none while the previous answer has not expired. A new forecast
+/// replaces the stored hours from now on, and the zone's local days are summarised again from
+/// yesterday on, so that a day that has ended gets its last value.
+async fn update_weather(app: &App) -> anyhow::Result<Outcome> {
+    use crate::weather::{combine, days, points};
+    let Some(client) = app.weather.clone() else {
+        return Ok(Outcome {
+            message:
+                "skipped, no contact for MET Norway (SPOTWEB_WEATHER_CONTACT or SPOTWEB_PUBLIC_URL)"
+                    .into(),
+            ..Default::default()
+        });
+    };
+    // SQLite has one writer at a time: the zones take turns instead of waiting on each other
+    let writing = Arc::new(Mutex::new(()));
+    let results = for_each_area(Job::Weather, |country, area| {
+        let (app, client, writing) = (app.clone(), client.clone(), writing.clone());
+        async move {
+            let name = area.name;
+            let mut parts = vec![];
+            let mut new = false;
+            for p in points(name) {
+                let (steps, fresh) = match client.unexpired(p) {
+                    Some(steps) => (steps, false),
+                    None => request(name, "weather", || client.forecast(p)).await?,
+                };
+                new |= fresh;
+                parts.push((p.weight, steps));
+            }
+            if !new {
+                return Ok(Rows(0, "weather"));
+            }
+            let steps = combine(&parts);
+            let tz = country.timezone();
+            let now = now_ms();
+            let _turn = writing.lock().await;
+            let n = app
+                .db
+                .run(move |c| {
+                    let n = queries::replace_weather(c, name, &steps)?;
+                    let from = local_midnight(&tz, add_days(local_date(&tz, now), -1))
+                        .timestamp()
+                        .as_millisecond();
+                    let stored = queries::weather_steps(c, name, from, i64::MAX)?;
+                    let days = days(&tz, &stored);
+                    queries::upsert_weather_days(c, name, &days, now)?;
+                    if let Some(last) = days.last() {
+                        queries::remove_weather_days_after(c, name, &last.date.to_string())?;
+                    }
+                    Ok(n)
+                })
+                .await?;
+            Ok(Rows(n, "weather"))
+        }
+    })
+    .await;
+    let mut outcome = summarize(&results, |r| r.0, "weather")?;
+    let before = now_ms() - WEATHER_KEEP_DAYS * 24 * HOUR_MS;
+    let pruned = app
+        .db
+        .run(move |c| Ok(queries::prune_weather(c, before)?))
+        .await?;
+    if pruned > 0 {
+        outcome
+            .message
+            .push_str(&format!(", removed {pruned} old rows"));
+    }
+    Ok(outcome)
+}
+
 /// Day-ahead forecasts for today and tomorrow (local time of the zone): load (A65) and wind and
 /// solar (A69), a request each. A forecast stored up to the end of tomorrow is not asked for again;
 /// zones without one answer "no data" on every run.
@@ -1331,6 +1438,103 @@ async fn update_schedules(app: &App) -> anyhow::Result<Outcome> {
         message,
         failures,
         changed: total > 0 || pruned > 0,
+    })
+}
+
+/// Notices are asked for from yesterday to this many days ahead (Stockholm time)
+const TRANSMISSION_AHEAD_DAYS: i64 = 15;
+/// Notices that ended longer ago than this are removed
+const TRANSMISSION_KEEP_DAYS: i64 = 120;
+
+/// Unavailability of transmission infrastructure (A78) for every direction of every border,
+/// from yesterday to [`TRANSMISSION_AHEAD_DAYS`] days ahead. What a direction answers replaces
+/// its stored notices in that time (see [`queries::replace_transmission`]); a direction that
+/// fails keeps what it had.
+async fn update_transmission(app: &App) -> anyhow::Result<Outcome> {
+    let tz = stockholm();
+    let t = today(&tz);
+    let start = local_midnight(&tz, add_days(t, -1)).timestamp();
+    let end = local_midnight(&tz, add_days(t, TRANSMISSION_AHEAD_DAYS + 1)).timestamp();
+    let sem = Arc::new(Semaphore::new(concurrency()));
+    let mut set = JoinSet::new();
+    for (from, to) in flow_borders(None) {
+        let (Some(out_eic), Some(in_eic)) = (crate::flows::eic(from), crate::flows::eic(to)) else {
+            continue;
+        };
+        let app = app.clone();
+        let sem = sem.clone();
+        set.spawn(async move {
+            let _permit = sem.acquire_owned().await.expect("semaphore");
+            let name = format!("{from}>{to}");
+            let t0 = Instant::now();
+            let r = request(&name, "transmission", || {
+                app.entsoe.transmission_outages(out_eic, in_eic, start, end)
+            })
+            .await;
+            let ms = t0.elapsed().as_millis() as u64;
+            match &r {
+                Ok(n) => tracing::info!(job = "transmission", border = %name, ms, "{} notices", n.len()),
+                Err(e) => tracing::warn!(job = "transmission", border = %name, ms, error = %format!("{e:#}"), "border failed"),
+            }
+            (from, to, r)
+        });
+    }
+    // The answers are stored here, one at a time, as they arrive
+    let (mut directions, mut stored, mut inactive) = (0, 0, 0);
+    let mut failures = vec![];
+    let window_start = start.as_millisecond();
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok((from, to, Ok(notices))) => {
+                directions += 1;
+                inactive += notices.iter().filter(|n| !n.active).count();
+                stored += app
+                    .db
+                    .run(move |c| {
+                        Ok(queries::replace_transmission(
+                            c,
+                            from,
+                            to,
+                            window_start,
+                            &notices,
+                            now_ms(),
+                        )?)
+                    })
+                    .await?;
+            }
+            Ok((from, to, Err(e))) => failures.push(AreaFailure {
+                area: format!("{from}>{to}"),
+                error: format!("{e:#}"),
+            }),
+            Err(e) => tracing::error!(job = "transmission", error = %e, "task panicked"),
+        }
+    }
+    failures.sort_by(|a, b| a.area.cmp(&b.area));
+    if directions == 0 && !failures.is_empty() {
+        anyhow::bail!(
+            "all transmission requests failed: {}",
+            failures.first().map(|f| f.error.as_str()).unwrap_or("")
+        );
+    }
+    let before = now_ms() - TRANSMISSION_KEEP_DAYS * 24 * HOUR_MS;
+    let pruned = app
+        .db
+        .run(move |c| Ok(queries::prune_transmission(c, before)?))
+        .await?;
+    let mut message = format!("stored {stored} notices from {directions} directions");
+    if inactive > 0 {
+        message.push_str(&format!(", {inactive} cancelled left out"));
+    }
+    if !failures.is_empty() {
+        message.push_str(&format!(", {} directions failed", failures.len()));
+    }
+    if pruned > 0 {
+        message.push_str(&format!(", removed {pruned} old notices"));
+    }
+    Ok(Outcome {
+        message,
+        failures,
+        changed: stored > 0 || pruned > 0,
     })
 }
 
@@ -1720,6 +1924,13 @@ mod tests {
             next_run(s, &tz, local(d, 14, 10)),
             Some(local(date(2026, 11, 22), 8, 5))
         );
+        // Transmission outages: 06:15 and 11:15
+        let s = Job::Transmission.schedules();
+        assert_eq!(next_run(s, &tz, local(d, 6, 15)), Some(local(d, 11, 15)));
+        assert_eq!(
+            next_run(s, &tz, local(d, 11, 15)),
+            Some(local(date(2026, 11, 22), 6, 15))
+        );
         // Daily: currency at 09:05 and 16:20, local time on both sides of DST
         let s = Job::Currency.schedules();
         assert_eq!(
@@ -1840,7 +2051,15 @@ mod tests {
     async fn entsoe_mock(
         State(m): State<Mock>,
         Query(q): Query<HashMap<String, String>>,
-    ) -> (StatusCode, String) {
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        if q.get("documentType").is_some_and(|t| t == "A78") {
+            return transmission_mock(&m, &q);
+        }
+        entsoe_area_mock(m, q).await.into_response()
+    }
+
+    async fn entsoe_area_mock(m: Mock, q: HashMap<String, String>) -> (StatusCode, String) {
         m.total.fetch_add(1, Ordering::Relaxed);
         let area = q.get("in_Domain").cloned().unwrap_or_default();
         let n = {
@@ -1868,6 +2087,81 @@ mod tests {
             return (StatusCode::UNAUTHORIZED, String::new());
         }
         (StatusCode::OK, no_data.into())
+    }
+
+    const NO_DATA: &str = "<Acknowledgement_MarketDocument><Reason><code>999</code><text>No matching data found</text></Reason></Acknowledgement_MarketDocument>";
+
+    /// An A78 document for NO2 -> DE-LU, `hours` from midnight UTC `days` days from today
+    fn transmission_doc(mrid: &str, status: &str, days: i64, hours: (i64, i64), mw: f64) -> String {
+        let midnight = now_ms() / (24 * HOUR_MS) * 24 * HOUR_MS + days * 24 * HOUR_MS;
+        let time = |h: i64| crate::timeutil::ts(midnight + h * HOUR_MS).strftime("%Y-%m-%dT%H:%MZ");
+        format!(
+            "<Unavailability_MarketDocument><mRID>{mrid}</mRID><revisionNumber>2</revisionNumber><type>A78</type>\
+             <createdDateTime>2026-12-23T19:23:25Z</createdDateTime>{status}\
+             <unavailability_Time_Period.timeInterval><start>{from}</start><end>{to}</end></unavailability_Time_Period.timeInterval>\
+             <TimeSeries><mRID>1</mRID><businessType>A53</businessType>\
+             <in_Domain.mRID>{de}</in_Domain.mRID><out_Domain.mRID>{no2}</out_Domain.mRID><curveType>A03</curveType>\
+             <Asset_RegisteredResource><name>Line 1</name><asset_PSRType.psrType>B21</asset_PSRType.psrType></Asset_RegisteredResource>\
+             <Available_Period><timeInterval><start>{from}</start><end>{to}</end></timeInterval><resolution>PT1M</resolution>\
+             <Point><position>1</position><quantity>{mw}</quantity></Point></Available_Period></TimeSeries>\
+             <Reason><code>B19</code><text></text></Reason></Unavailability_MarketDocument>",
+            from = time(hours.0),
+            to = time(hours.1),
+            de = crate::flows::eic("DE-LU").unwrap(),
+            no2 = eic("NO2"),
+        )
+    }
+
+    /// Transmission outages. NO2 > DE-LU: a zip with two active documents and a cancelled one.
+    /// DE-LU > NO2: 599 once, then nothing. SE4 > DE-LU: 401. FI > SE3: a document about
+    /// another border. Everything else: no data.
+    fn transmission_mock(m: &Mock, q: &HashMap<String, String>) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        use std::io::Write;
+        m.total.fetch_add(1, Ordering::Relaxed);
+        let (out, into) = (q["out_Domain"].as_str(), q["in_Domain"].as_str());
+        let n = {
+            let mut calls = m.calls.lock();
+            let n = calls.entry(format!("{out}>{into}")).or_default();
+            *n += 1;
+            *n
+        };
+        let de = crate::flows::eic("DE-LU").unwrap();
+        if (out, into) == (eic("NO2"), de) {
+            let docs = [
+                transmission_doc("T1", "", 1, (6, 16), 0.0),
+                transmission_doc("T2", "", 2, (6, 16), 1444.0),
+                transmission_doc(
+                    "T3",
+                    "<docStatus><value>A09</value></docStatus>",
+                    1,
+                    (6, 16),
+                    700.0,
+                ),
+            ];
+            let mut buf = std::io::Cursor::new(Vec::new());
+            {
+                let mut w = zip::ZipWriter::new(&mut buf);
+                let opt = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated);
+                for (i, d) in docs.iter().enumerate() {
+                    w.start_file(format!("{i}.xml"), opt).unwrap();
+                    w.write_all(d.as_bytes()).unwrap();
+                }
+                w.finish().unwrap();
+            }
+            return ([("content-type", "application/zip")], buf.into_inner()).into_response();
+        }
+        if (out, into) == (de, eic("NO2")) && n == 1 {
+            return StatusCode::from_u16(599).unwrap().into_response();
+        }
+        if (out, into) == (eic("SE4"), de) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        if (out, into) == (eic("FI"), eic("SE3")) {
+            return transmission_doc("T4", "", 1, (0, 24), 200.0).into_response();
+        }
+        NO_DATA.into_response()
     }
 
     async fn test_app(mock: Mock) -> App {
@@ -1901,6 +2195,217 @@ mod tests {
         app
     }
 
+    /// MET Norway: hourly steps from the hour that has begun, 48 of them. Stockholm answers
+    /// 304 to `If-Modified-Since`, Tromsø 500 every time, and Oslo expires after a second.
+    async fn met_mock(
+        State(m): State<Mock>,
+        Query(q): Query<HashMap<String, String>>,
+        headers: axum::http::HeaderMap,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        m.total.fetch_add(1, Ordering::Relaxed);
+        let point = format!("{},{}", q["lat"], q["lon"]);
+        *m.calls.lock().entry(point.clone()).or_default() += 1;
+        assert!(
+            headers["user-agent"]
+                .to_str()
+                .unwrap()
+                .ends_with(" https://example.test"),
+            "the User-Agent must say who is asking"
+        );
+        if point == "69.65,18.96" {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let modified = "Thu, 24 Dec 2026 14:17:42 GMT";
+        let http_date = |t: Timestamp| t.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        let expires = if point == "59.91,10.75" {
+            http_date(Timestamp::now() + SignedDuration::from_secs(1))
+        } else {
+            http_date(Timestamp::now() + SignedDuration::from_hours(1))
+        };
+        if headers.get("if-modified-since").is_some() {
+            assert_eq!(headers["if-modified-since"], modified);
+            return (StatusCode::NOT_MODIFIED, [("expires", expires)]).into_response();
+        }
+        let first = now_ms() / HOUR_MS * HOUR_MS;
+        let lat: f64 = q["lat"].parse().unwrap();
+        let series: Vec<serde_json::Value> = (0..48)
+            .map(|h| {
+                serde_json::json!({
+                    "time": crate::timeutil::iso_secs(crate::timeutil::ts(first + h * HOUR_MS)),
+                    "data": {
+                        "instant": { "details": { "air_temperature": 60.0 - lat, "wind_speed": 5.0 } },
+                        "next_1_hours": { "details": { "precipitation_amount": 0.5 } },
+                    },
+                })
+            })
+            .collect();
+        (
+            [
+                ("expires", expires),
+                ("last-modified", modified.to_string()),
+            ],
+            serde_json::json!({ "properties": { "timeseries": series } }).to_string(),
+        )
+            .into_response()
+    }
+
+    #[tokio::test]
+    async fn weather_job_stores_zones_and_respects_expiry() {
+        let mock = Mock::default();
+        let mut app = test_app(Mock::default()).await;
+        // Without a contact there is no weather
+        assert!(app.weather.is_none());
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        assert!(msg.starts_with("skipped, no contact"), "{msg}");
+
+        let router = axum::Router::new()
+            .route("/compact", axum::routing::get(met_mock))
+            .with_state(mock.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = crate::weather::Client::with_endpoint(
+            "https://example.test",
+            format!("http://{addr}/compact"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        Arc::get_mut(&mut app.0).unwrap().weather = Some(client.clone());
+
+        let points: usize = COUNTRIES
+            .iter()
+            .flat_map(|c| c.areas)
+            .map(|a| crate::weather::points(a.name).len())
+            .sum();
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        // NO4 fails (Tromsø, tried three times before Bodø is asked for), the rest is stored
+        assert!(msg.contains("1 areas failed"), "{msg}");
+        let calls = |p: &str| mock.calls.lock().get(p).copied().unwrap_or(0);
+        assert_eq!(calls("69.65,18.96"), AREA_RETRIES + 1);
+        assert_eq!(
+            mock.total.load(Ordering::Relaxed),
+            points - 2 + AREA_RETRIES + 1
+        );
+        let c = app.db.conn().unwrap();
+        let se3 = queries::weather_steps(&c, "SE3", 0, i64::MAX).unwrap();
+        assert_eq!(se3.len(), 48);
+        // Stockholm (59.33, weight 3) and Göteborg (57.71, weight 2)
+        let expected = 60.0 - (59.33 * 3.0 + 57.71 * 2.0) / 5.0;
+        assert!((se3[0].temperature - expected).abs() < 1e-9, "{se3:?}");
+        assert_eq!(se3[0].precipitation, Some(0.5));
+        assert!(queries::weather_steps(&c, "NO4", 0, i64::MAX)
+            .unwrap()
+            .is_empty());
+        // 48 hours from now on: today (begun) and all of tomorrow
+        let days = queries::weather_days(&c, "SE3").unwrap();
+        assert!(days.len() >= 2, "{days:?}");
+        assert_eq!(days[0].date, today(&stockholm()));
+        assert!(days[1].complete, "{days:?}");
+        assert!((days[1].temp_avg - expected).abs() < 1e-9);
+        assert_eq!(days[1].precipitation, Some(days[1].hours as f64 * 0.5));
+        drop(c);
+
+        // Again: nothing has expired but Oslo, which has nothing new (304), and NO4 is tried
+        // again. Nothing is stored.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let before = mock.total.load(Ordering::Relaxed);
+        let msg = run(&app, Job::Weather, false).await.unwrap();
+        assert!(msg.starts_with("stored 0 weather rows"), "{msg}");
+        assert_eq!(calls("59.91,10.75"), 2);
+        assert_eq!(calls("59.33,18.07"), 1);
+        assert_eq!(
+            mock.total.load(Ordering::Relaxed) - before,
+            1 + AREA_RETRIES + 1
+        );
+        assert!(client
+            .unexpired(&crate::weather::points("SE3")[0])
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn transmission_job_replaces_what_each_direction_answers() {
+        let mock = Mock::default();
+        let app = test_app(mock.clone()).await;
+        let directions = crate::flows::directions().count();
+        let day = 24 * HOUR_MS;
+        let old = |mrid: &str, start: i64, end: i64| crate::transmission::Notice {
+            mrid: mrid.into(),
+            active: true,
+            start: now_ms() + start * day,
+            end: now_ms() + end * day,
+            availability: vec![(now_ms() + start * day, now_ms() + end * day, 100.0)],
+            ..Default::default()
+        };
+        {
+            let mut c = app.db.conn().unwrap();
+            // Stored earlier for NO2 > DE-LU: one that is no longer published, one that ended
+            // before the time that is asked for, and one that ended long ago
+            let stored = [
+                old("GONE", 0, 3),
+                old("ENDED", -30, -20),
+                old("LONG-AGO", -200, -190),
+            ];
+            queries::replace_transmission(&mut c, "NO2", "DE-LU", 0, &stored, 1).unwrap();
+            // The direction that fails keeps what it had
+            queries::replace_transmission(&mut c, "SE4", "DE-LU", 0, &[old("KEPT", 0, 3)], 1)
+                .unwrap();
+        }
+        let msg = run(&app, Job::Transmission, false).await.unwrap();
+        assert_eq!(
+            msg,
+            format!(
+                "stored 2 notices from {} directions, 1 cancelled left out, 1 directions failed, removed 1 old notices",
+                directions - 1
+            )
+        );
+        // A request per direction, and one more for the 599
+        assert_eq!(mock.total.load(Ordering::Relaxed), directions + 1);
+        let all = app
+            .db
+            .run(|c| Ok(queries::transmission_notices(c, 0, i64::MAX)?))
+            .await
+            .unwrap();
+        let ids: Vec<(&str, &str, &str)> = all
+            .iter()
+            .map(|(f, t, n)| (f.as_str(), t.as_str(), n.mrid.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("NO2", "DE-LU", "ENDED"),
+                ("NO2", "DE-LU", "T1"),
+                ("NO2", "DE-LU", "T2"),
+                ("SE4", "DE-LU", "KEPT"),
+            ]
+        );
+        let t1 = &all[1].2;
+        assert_eq!(t1.asset.as_deref(), Some("Line 1"));
+        assert_eq!(
+            t1.availability,
+            vec![(t1.start, t1.start + 10 * HOUR_MS, 0.0)]
+        );
+        let runs = app
+            .db
+            .run(|c| Ok(queries::latest_job_runs(c)?))
+            .await
+            .unwrap();
+        let r = runs.iter().find(|r| r.job == "transmission").unwrap();
+        assert_eq!(r.status, RunStatus::Partial);
+        assert_eq!(r.failures.len(), 1);
+        assert!(r.failures[0].area.contains("SE4>DE-LU"));
+        assert_eq!(&*r.failures[0].error, "unauthorized");
+        // The same answers again change nothing
+        let msg = run(&app, Job::Transmission, false).await.unwrap();
+        assert!(msg.starts_with("stored 2 notices"), "{msg}");
+        let again = app
+            .db
+            .run(|c| Ok(queries::transmission_notices(c, 0, i64::MAX)?))
+            .await
+            .unwrap();
+        assert_eq!(again.len(), 4);
+    }
+
     #[tokio::test]
     async fn flows_job_stores_every_direction() {
         let mock = Mock::default();
@@ -1922,7 +2427,7 @@ mod tests {
         assert!(r
             .failures
             .iter()
-            .any(|f| f.area.ends_with(">SE4") && f.error.contains("401")));
+            .any(|f| f.area.ends_with(">SE4") && &*f.error == "unauthorized"));
     }
 
     #[tokio::test]
@@ -1961,11 +2466,11 @@ mod tests {
             .collect();
         assert_eq!(failed.len(), 3);
         assert_eq!(failed[0].0, "SE2");
-        assert!(failed[0].1.contains("upstream timeout"), "{}", failed[0].1);
+        assert_eq!(failed[0].1, "upstream_timeout");
         assert_eq!(failed[1].0, "SE3");
-        assert!(failed[1].1.contains("spotweb timeout"), "{}", failed[1].1);
+        assert_eq!(failed[1].1, "timeout");
         assert_eq!(failed[2].0, "SE4");
-        assert!(failed[2].1.contains("401"), "{}", failed[2].1);
+        assert_eq!(failed[2].1, "unauthorized");
 
         // Second run: SE1 is complete up to the end of tomorrow and is not fetched again
         run(&app, Job::Prices, false).await.unwrap();

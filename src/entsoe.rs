@@ -11,6 +11,7 @@ use jiff::Timestamp;
 
 use crate::db::queries::NewOutage;
 use crate::timeutil::interval_ms;
+use crate::transmission::{Block, Notice};
 use crate::xml::{self, Element};
 
 pub const ENDPOINT: &str = "https://web-api.tp.entsoe.eu/api";
@@ -471,6 +472,116 @@ pub fn parse_unavailability(xml_doc: &str) -> anyhow::Result<Vec<NewOutage>> {
     Ok(out)
 }
 
+/// The points of a period as blocks: each stated point lasts until the next one, the last until
+/// the end of the period. Outage documents use minute resolution with a point where the value
+/// changes, so blocks are what they say; equal neighbours are joined.
+fn period_blocks(period: &Element, value_tag: &str, out: &mut Vec<Block>) {
+    let Some(ti) = period.child("timeInterval") else {
+        return;
+    };
+    let (Some(start), Some(end)) = (
+        ti.text_of("start").and_then(parse_time),
+        ti.text_of("end").and_then(parse_time),
+    ) else {
+        return;
+    };
+    let step = period.text_of("resolution").map_or(0, interval_ms);
+    if step <= 0 {
+        return;
+    }
+    let mut points: Vec<(i64, f64)> = period
+        .children("Point")
+        .filter_map(|p| {
+            let pos: i64 = p.text_of("position")?.parse().ok()?;
+            let val: f64 = p.text_of(value_tag)?.parse().ok()?;
+            (pos >= 1 && val.is_finite()).then_some((start + (pos - 1) * step, val))
+        })
+        .collect();
+    points.sort_by_key(|p| p.0);
+    for (i, &(from, value)) in points.iter().enumerate() {
+        let to = points.get(i + 1).map_or(end, |n| n.0).min(end);
+        if from >= to {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == from && last.2 == value => last.1 = to,
+            _ => out.push((from, to, value)),
+        }
+    }
+}
+
+/// Unavailability of transmission infrastructure (A78): a notice per TimeSeries. Cancelled and
+/// withdrawn documents are returned with `active: false`.
+pub fn parse_transmission_unavailability(xml_doc: &str) -> anyhow::Result<Vec<Notice>> {
+    let root = xml::parse(xml_doc)?;
+    if !check_acknowledgement(&root)? {
+        return Ok(vec![]);
+    }
+    if root.name != "Unavailability_MarketDocument" {
+        bail!("expected Unavailability_MarketDocument, got {}", root.name);
+    }
+    let mrid = root.text_of("mRID").unwrap_or_default().to_string();
+    if mrid.is_empty() {
+        bail!("unavailability document without mRID");
+    }
+    // An active document has no docStatus at all, or A05; A09 is cancelled, A13 withdrawn
+    let active = root
+        .path(&["docStatus", "value"])
+        .is_none_or(|s| s == "A05");
+    let text = |e: &Element, name: &str| e.text_of(name).map(str::to_string);
+    let document_time = |edge: &str| {
+        root.path(&["unavailability_Time_Period.timeInterval", edge])
+            .and_then(parse_time)
+    };
+    let mut out = vec![];
+    for (index, ts) in root.children("TimeSeries").enumerate() {
+        let mut availability = vec![];
+        for period in ts.children("Available_Period") {
+            period_blocks(period, "quantity", &mut availability);
+        }
+        availability.sort_by_key(|b: &Block| b.0);
+        let start = outage_time(
+            ts.text_of("start_DateAndOrTime.date"),
+            ts.text_of("start_DateAndOrTime.time"),
+        )
+        .or_else(|| document_time("start"))
+        .or_else(|| availability.first().map(|b| b.0));
+        let end = outage_time(
+            ts.text_of("end_DateAndOrTime.date"),
+            ts.text_of("end_DateAndOrTime.time"),
+        )
+        .or_else(|| document_time("end"))
+        .or_else(|| availability.last().map(|b| b.1));
+        let (Some(start), Some(end)) = (start, end) else {
+            continue;
+        };
+        let asset = ts.child("Asset_RegisteredResource");
+        let reason = |name: &str| {
+            ts.path(&["Reason", name])
+                .or_else(|| root.path(&["Reason", name]))
+                .map(str::to_string)
+        };
+        out.push(Notice {
+            mrid: mrid.clone(),
+            ts: index as i64,
+            revision: root.text_of("revisionNumber").and_then(|r| r.parse().ok()),
+            active,
+            business_type: text(ts, "businessType"),
+            published: root.text_of("createdDateTime").and_then(parse_time),
+            start,
+            end,
+            asset: asset.and_then(|a| text(a, "name")),
+            asset_type: asset.and_then(|a| text(a, "asset_PSRType.psrType")),
+            location: asset.and_then(|a| text(a, "location.name")),
+            reason_code: reason("code"),
+            reason_text: reason("text"),
+            domains: text(ts, "out_Domain.mRID").zip(text(ts, "in_Domain.mRID")),
+            availability,
+        });
+    }
+    Ok(out)
+}
+
 impl Client {
     pub fn new(token: String) -> anyhow::Result<Self> {
         let endpoint =
@@ -781,36 +892,84 @@ impl Client {
         start: Timestamp,
         end: Timestamp,
     ) -> anyhow::Result<Vec<NewOutage>> {
+        let mut out = vec![];
+        for doc_type in ["A80", "A77"] {
+            let p = vec![
+                ("documentType", doc_type.to_string()),
+                ("biddingZone_Domain", eic.to_string()),
+            ];
+            for doc in self.unavailability_documents(p, eic, start, end).await? {
+                out.extend(parse_unavailability(&doc)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Unavailability of transmission infrastructure (A78) from `out_eic` into `in_eic`,
+    /// paginated. A border answers per direction, and one direction can have notices the other
+    /// lacks. Notices whose document names other zones than the ones asked for are left out.
+    pub async fn transmission_outages(
+        &self,
+        out_eic: &str,
+        in_eic: &str,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> anyhow::Result<Vec<Notice>> {
+        let p = vec![
+            ("documentType", "A78".to_string()),
+            ("in_Domain", in_eic.to_string()),
+            ("out_Domain", out_eic.to_string()),
+        ];
+        let mut out = vec![];
+        for doc in self
+            .unavailability_documents(p, out_eic, start, end)
+            .await?
+        {
+            out.extend(
+                parse_transmission_unavailability(&doc)?
+                    .into_iter()
+                    .filter(|n| {
+                        n.domains
+                            .as_ref()
+                            .is_none_or(|(o, i)| o == out_eic && i == in_eic)
+                    }),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Every page of an unavailability query: ENTSO-e answers with at most 200 documents a
+    /// request, the next page starts at `offset`
+    async fn unavailability_documents(
+        &self,
+        params: Vec<(&'static str, String)>,
+        eic: &str,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> anyhow::Result<Vec<String>> {
         const PAGE_SIZE: usize = 200;
         const MAX_PAGES: usize = 10;
         let mut out = vec![];
-        for doc_type in ["A80", "A77"] {
-            for page in 0..MAX_PAGES {
-                let mut p = vec![
-                    ("documentType", doc_type.to_string()),
-                    ("biddingZone_Domain", eic.to_string()),
-                    ("offset", (page * PAGE_SIZE).to_string()),
-                ];
-                p.extend(Self::range(start, end));
-                let docs = self.query(&p).await?;
-                let n = docs.len();
-                for doc in docs {
-                    out.extend(parse_unavailability(&doc)?);
-                }
-                if n < PAGE_SIZE {
-                    break;
-                }
-                if page + 1 == MAX_PAGES {
-                    tracing::warn!(
-                        eic,
-                        doc_type,
-                        documents = MAX_PAGES * PAGE_SIZE,
-                        "outage page limit reached, remaining documents are not fetched"
-                    );
-                    break;
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+        for page in 0..MAX_PAGES {
+            let mut p = params.clone();
+            p.push(("offset", (page * PAGE_SIZE).to_string()));
+            p.extend(Self::range(start, end));
+            let docs = self.query(&p).await?;
+            let n = docs.len();
+            out.extend(docs);
+            if n < PAGE_SIZE {
+                break;
             }
+            if page + 1 == MAX_PAGES {
+                tracing::warn!(
+                    eic,
+                    doc_type = %params[0].1,
+                    documents = MAX_PAGES * PAGE_SIZE,
+                    "outage page limit reached, remaining documents are not fetched"
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
         Ok(out)
     }
@@ -1092,6 +1251,119 @@ mod tests {
             .unwrap();
         assert!(o.iter().all(|o| o.doc_status.is_none()));
     }
+
+    /// An A78 document the way ENTSO-e sends them: minute resolution, a point where the value changes
+    fn transmission_doc(status: &str, asset: &str, periods: &str) -> String {
+        format!(
+            r#"<Unavailability_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-6:outagedocument:3:0">
+              <mRID>TR1</mRID><revisionNumber>6</revisionNumber><type>A78</type>
+              <createdDateTime>2026-12-23T19:23:25Z</createdDateTime>
+              <unavailability_Time_Period.timeInterval><start>2027-01-19T06:00Z</start><end>2027-01-19T16:00Z</end></unavailability_Time_Period.timeInterval>
+              {status}
+              <TimeSeries>
+                <mRID>1</mRID><businessType>A53</businessType>
+                <in_Domain.mRID codingScheme="A01">10Y1001A1001A82H</in_Domain.mRID>
+                <out_Domain.mRID codingScheme="A01">10YNO-2--------T</out_Domain.mRID>
+                <start_DateAndOrTime.date>2027-01-19</start_DateAndOrTime.date><start_DateAndOrTime.time>06:00:00Z</start_DateAndOrTime.time>
+                <end_DateAndOrTime.date>2027-01-19</end_DateAndOrTime.date><end_DateAndOrTime.time>16:00:00Z</end_DateAndOrTime.time>
+                <quantity_Measure_Unit.name>MAW</quantity_Measure_Unit.name><curveType>A03</curveType>
+                {asset}
+                {periods}
+              </TimeSeries>
+              <Reason><code>B19</code><text></text></Reason>
+            </Unavailability_MarketDocument>"#
+        )
+    }
+
+    #[test]
+    fn transmission_unavailability() {
+        const H: i64 = 3_600_000;
+        let asset = r#"<Asset_RegisteredResource><mRID codingScheme="A01">11T-LINE-1</mRID><name>Line 1</name>
+            <asset_PSRType.psrType>B21</asset_PSRType.psrType><location.name>Somewhere</location.name></Asset_RegisteredResource>"#;
+        let period = r#"<Available_Period><timeInterval><start>2027-01-19T06:00Z</start><end>2027-01-19T16:00Z</end></timeInterval>
+            <resolution>PT1M</resolution>
+            <Point><position>481</position><quantity>1444</quantity></Point>
+            <Point><position>1</position><quantity>1444</quantity></Point>
+            <Point><position>61</position><quantity>0</quantity></Point></Available_Period>"#;
+        let n = parse_transmission_unavailability(&transmission_doc("", asset, period)).unwrap();
+        assert_eq!(n.len(), 1);
+        let n = &n[0];
+        let start = parse_time("2027-01-19T06:00Z").unwrap();
+        assert_eq!((n.mrid.as_str(), n.ts, n.revision), ("TR1", 0, Some(6)));
+        assert!(n.active);
+        assert_eq!(n.business_type.as_deref(), Some("A53"));
+        assert_eq!(n.published, parse_time("2026-12-23T19:23:25Z"));
+        assert_eq!((n.start, n.end), (start, start + 10 * H));
+        assert_eq!(n.asset.as_deref(), Some("Line 1"));
+        assert_eq!(n.asset_type.as_deref(), Some("B21"));
+        assert_eq!(n.location.as_deref(), Some("Somewhere"));
+        // The reason is on the document, and its text is empty
+        assert_eq!(
+            (n.reason_code.as_deref(), n.reason_text.as_deref()),
+            (Some("B19"), None)
+        );
+        assert_eq!(
+            n.domains,
+            Some((
+                "10YNO-2--------T".to_string(),
+                "10Y1001A1001A82H".to_string()
+            ))
+        );
+        // What stays available, as blocks from each stated minute to the next
+        assert_eq!(
+            n.availability,
+            vec![
+                (start, start + H, 1444.0),
+                (start + H, start + 8 * H, 0.0),
+                (start + 8 * H, start + 10 * H, 1444.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn transmission_unavailability_status_asset_and_periods() {
+        const H: i64 = 3_600_000;
+        let period = |from: &str, to: &str, mw: u32| {
+            format!(
+                "<Available_Period><timeInterval><start>{from}</start><end>{to}</end></timeInterval>
+                 <resolution>PT1M</resolution><Point><position>1</position><quantity>{mw}</quantity></Point></Available_Period>"
+            )
+        };
+        // Cancelled, no asset, and two periods that state the same: one block
+        let periods = period("2027-01-19T06:00Z", "2027-01-19T10:00Z", 700)
+            + &period("2027-01-19T10:00Z", "2027-01-19T16:00Z", 700);
+        let doc = transmission_doc("<docStatus><value>A09</value></docStatus>", "", &periods);
+        let n = parse_transmission_unavailability(&doc).unwrap();
+        assert!(!n[0].active);
+        assert_eq!(
+            (n[0].asset.as_deref(), n[0].asset_type.as_deref()),
+            (None, None)
+        );
+        let start = parse_time("2027-01-19T06:00Z").unwrap();
+        assert_eq!(n[0].availability, vec![(start, start + 10 * H, 700.0)]);
+        // A05 is active as well
+        let doc = doc.replace("A09", "A05");
+        assert!(parse_transmission_unavailability(&doc).unwrap()[0].active);
+        // Without the times of the series, those of the document count
+        let doc: String = doc
+            .lines()
+            .filter(|l| !l.contains("_DateAndOrTime"))
+            .collect();
+        let n = parse_transmission_unavailability(&doc).unwrap();
+        assert_eq!((n[0].start, n[0].end), (start, start + 10 * H));
+        // A point outside its period, or a period without a resolution, states nothing
+        let odd = "<Available_Period><timeInterval><start>2027-01-19T06:00Z</start><end>2027-01-19T07:00Z</end></timeInterval>
+            <resolution>PT1M</resolution><Point><position>61</position><quantity>5</quantity></Point></Available_Period>
+            <Available_Period><timeInterval><start>2027-01-19T06:00Z</start><end>2027-01-19T07:00Z</end></timeInterval>
+            <Point><position>1</position><quantity>5</quantity></Point></Available_Period>";
+        let n = parse_transmission_unavailability(&transmission_doc("", "", odd)).unwrap();
+        assert!(n[0].availability.is_empty());
+        let no_data = "<Acknowledgement_MarketDocument><Reason><code>999</code><text>No matching data found</text></Reason></Acknowledgement_MarketDocument>";
+        assert!(parse_transmission_unavailability(no_data)
+            .unwrap()
+            .is_empty());
+        assert!(parse_transmission_unavailability(PRICES).is_err());
+    }
 }
 
 /// Parsing of real (fuzzed) ENTSO-e responses from `tests/fixtures/entsoe/`, see `docs/testing.md`.
@@ -1223,6 +1495,40 @@ mod fixture_tests {
                     assert!(o.availability.iter().all(|&(s, e, q)| s < e && q >= 0.0));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn transmission_unavailability_zip() {
+        let zip = &include_bytes!("../tests/fixtures/entsoe/a78-no2-de-lu.zip")[..];
+        let docs = unzip_documents(zip).unwrap();
+        assert!(!docs.is_empty());
+        let mut notices = vec![];
+        for doc in &docs {
+            let n = parse_transmission_unavailability(doc).unwrap();
+            assert!(!n.is_empty());
+            notices.extend(n);
+        }
+        assert!(notices.iter().any(|n| n.active));
+        for n in &notices {
+            assert!(!n.mrid.is_empty() && n.revision.is_some() && n.published.is_some());
+            assert!(matches!(n.business_type.as_deref(), Some("A53" | "A54")));
+            assert_eq!(
+                n.domains,
+                Some((
+                    "10YNO-2--------T".to_string(),
+                    "10Y1001A1001A82H".to_string()
+                ))
+            );
+            assert!(n.start < n.end);
+            // What stays available covers the notice, in order and without overlap
+            assert!(!n.availability.is_empty());
+            assert_eq!(n.availability.first().unwrap().0, n.start);
+            assert_eq!(n.availability.last().unwrap().1, n.end);
+            assert!(n.availability.iter().all(|&(s, e, q)| s < e && q >= 0.0));
+            assert!(n.availability.windows(2).all(|w| w[0].1 <= w[1].0));
+            // The name of what is out can be missing, but not empty
+            assert!(n.asset.as_deref().is_none_or(|a| !a.is_empty()));
         }
     }
 }

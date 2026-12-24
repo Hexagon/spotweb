@@ -9,6 +9,7 @@ Changes what identifies a real market situation or a real plant:
   - price.amount, quantity, nominalP: +-15 % noise per value, same number of decimals,
     zero stays zero and the sign is kept
   - document mRIDs, unit/resource mRIDs and names, reason texts: replaced by made-up ones
+  - the asset of a transmission outage (Asset_RegisteredResource): id, name and location too
 The noise is seeded from the file name and contents, so fuzzing the same input twice gives the
 same output. Exit codes: 0 ok, 1 a file could not be read, 2 usage error.
 """
@@ -73,6 +74,19 @@ def fuzz_xml(doc, seed):
         doc = element(tag).sub(fake_name, doc)
     for tag in RESOURCE_IDS:
         doc = element(tag).sub(lambda m: m[1] + "46WFIXTURE" + str(int(digest(m[2]), 16))[:6] + m[3], doc)
+    # Lines, cables and stations of transmission outages (A78). Their tags are plain `mRID`,
+    # `name` and `location.name`, so they are only changed inside the asset element.
+    # The name follows from the real one, so the same asset has the same name in every document
+    # of a zip: a work is often a document per day.
+    def fake_asset(m):
+        block = m[0]
+        block = element("mRID").sub(lambda t: t[1] + "11TFIXTURE" + str(int(digest(t[2]), 16))[:6] + t[3], block)
+        block = element("name").sub(
+            lambda t: t[1] + "Fixture line " + str(int(digest(t[2]), 16) % 900 + 100) + t[3], block
+        )
+        return element("location.name").sub(lambda t: t[1] + "Fixture location" + t[3], block)
+
+    doc = re.sub(r"<Asset_RegisteredResource>.*?</Asset_RegisteredResource>", fake_asset, doc, flags=re.S)
     # Document mRID (direct child of the root, not a TimeSeries number such as <mRID>1</mRID>)
     doc = re.sub(
         r"(<mRID>)([^<]*[A-Za-z][^<]*)(</mRID>)",

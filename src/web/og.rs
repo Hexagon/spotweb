@@ -464,10 +464,11 @@ pub async fn map_png(
     let png = st
         .app
         .cache
-        .get_or_load(
+        .get_or_load_weighed(
             "spotprice",
             key,
             Duration::from_secs(5 * 60),
+            |png: &Vec<u8>| png.len(),
             || async move {
                 let scene = scene(&app, &lang, view, host).await?;
                 tokio::task::spawn_blocking(move || render_png(&svg(&scene))).await?

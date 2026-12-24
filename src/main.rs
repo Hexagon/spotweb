@@ -18,6 +18,8 @@ mod price;
 mod reservoir;
 mod secrets;
 mod timeutil;
+mod transmission;
+mod weather;
 mod web;
 mod xml;
 
@@ -150,8 +152,22 @@ pub struct Config {
     /// Local address of the news service (`SPOTWEB_NEWS_BIND`, loopback only), where news can be
     /// loaded with `POST /api/v2/news`. Not started when unset; never on the public port.
     pub news_bind: Option<SocketAddr>,
-    /// Optional bearer token the news service also requires (`SPOTWEB_NEWS_TOKEN`)
+    /// Bearer token the news service requires (`SPOTWEB_NEWS_TOKEN`). Use
+    /// [`Config::usable_news_token`]: a missing or too short token closes the service.
     pub news_token: Option<String>,
+}
+
+/// Shortest `SPOTWEB_NEWS_TOKEN` the local news service accepts
+pub const NEWS_TOKEN_MIN: usize = 16;
+
+impl Config {
+    /// The news token, when it is long enough to be one. Without it the local news service
+    /// answers every write and every `/api/v2/local/` request with 503.
+    pub fn usable_news_token(&self) -> Option<&str> {
+        self.news_token
+            .as_deref()
+            .filter(|t| t.len() >= NEWS_TOKEN_MIN)
+    }
 }
 
 fn env_opt(name: &str) -> Option<String> {
@@ -239,6 +255,9 @@ pub struct AppInner {
     pub db: db::Db,
     pub cache: cache::Cache,
     pub entsoe: entsoe::Client,
+    /// MET Norway's weather forecasts, `None` without a contact to name in the requests
+    /// (see [`weather::contact`])
+    pub weather: Option<weather::Client>,
     pub cfg: Config,
     pub job_locks: jobs::JobLocks,
     pub i18n: i18n::I18n,
@@ -269,6 +288,9 @@ impl App {
             db,
             cache: cache::Cache::new(),
             entsoe: entsoe::Client::new(token)?,
+            weather: weather::contact(cfg.public_url.as_deref())
+                .map(|c| weather::Client::new(&c))
+                .transpose()?,
             cfg,
             job_locks: jobs::JobLocks::new(),
             i18n: i18n::I18n::load()?,
@@ -386,7 +408,16 @@ async fn serve(app: App, args: ServeArgs) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("binding news service {news_addr}"))?;
         let router = web::news_router(app.clone());
-        tracing::info!(%news_addr, token = app.cfg.news_token.is_some(), "local news service listening");
+        if app.cfg.usable_news_token().is_some() {
+            tracing::info!(%news_addr, "local news service listening");
+        } else {
+            // The site itself must not go down for this, so it is not an error at startup
+            tracing::error!(
+                %news_addr,
+                "SPOTWEB_NEWS_TOKEN is not set or shorter than {NEWS_TOKEN_MIN} characters: \
+                 the local news service refuses every request until it is"
+            );
+        }
         tokio::spawn(async move {
             if let Err(e) = axum::serve(news_listener, router)
                 .with_graceful_shutdown(shutdown_signal())

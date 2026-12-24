@@ -11,6 +11,10 @@ use crate::timeutil::{day_range, today};
 use crate::{App, Config};
 
 fn test_app() -> App {
+    test_app_with_news_token(Some("test-token-0123456789"))
+}
+
+fn test_app_with_news_token(news_token: Option<&str>) -> App {
     let db = Db::open_memory();
     let cfg = Config {
         public_url: Some("https://example.test".into()),
@@ -23,7 +27,7 @@ fn test_app() -> App {
         api_rate_limit: None,
         trusted_proxies: vec![],
         news_bind: None,
-        news_token: Some("test-token-0123456789".into()),
+        news_token: news_token.map(Into::into),
     };
     let app = App::new(db, cfg).unwrap();
     // Seed: SE1 today + tomorrow at 15 minutes, exchange rates
@@ -1630,6 +1634,350 @@ async fn local_outlook() {
 }
 
 #[tokio::test]
+async fn local_year() {
+    let app = test_app();
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    // SE1 has prices for yesterday, today and tomorrow; today is in this year
+    let (s, v) = get_local("/api/v2/local/year?area=SE1").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let this_year = today(&crate::timeutil::market_tz()).year();
+    assert_eq!(v["year"], this_year);
+    assert_eq!(v["unit"], "EUR/MWh");
+    let z = &v["data"][0];
+    assert_eq!((&z["area"], &z["country"]), (&json!("SE1"), &json!("sv")));
+    assert!(z["days"].as_u64().unwrap() >= 1, "{z}");
+    assert!(z["avg"].as_f64().is_some() && z["priciest_day"]["avg"].as_f64().is_some());
+    assert!(!z["months"].as_array().unwrap().is_empty());
+    assert_eq!(z["negative_days"], 0);
+    assert_eq!(v["overview"]["cheapest"]["area"], "SE1");
+    // Zones without prices are left out
+    let (_, v) = get_local("/api/v2/local/year").await;
+    assert_eq!(v["overview"]["zones"], 1);
+    for bad in [
+        "/api/v2/local/year?year=1999",
+        "/api/v2/local/year?year=9999",
+        "/api/v2/local/year?year=this",
+        "/api/v2/local/year?area=XX",
+    ] {
+        let (s, _) = get_local(bad).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Not on the public port
+    let (s, _, _) = get(&app, "/api/v2/local/year").await;
+    assert_ne!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn local_transmission() {
+    use crate::db::queries::PlanKind;
+    use crate::transmission::Notice;
+    const H: i64 = crate::timeutil::HOUR_MS;
+    let app = test_app();
+    let tz = crate::timeutil::market_tz();
+    let date = crate::timeutil::add_days(today(&tz), 1);
+    // Tomorrow in market time, 23 or 25 hours when the clocks change
+    let (d0, last) = crate::timeutil::day_range(&tz, date);
+    let len = (last + 1 - d0) / H;
+    let notice = |mrid: &str, asset: Option<&str>, blocks: &[(i64, i64, f64)]| Notice {
+        mrid: mrid.into(),
+        revision: Some(3),
+        active: true,
+        business_type: Some("A53".into()),
+        published: Some(d0 - 30 * H),
+        start: blocks[0].0,
+        end: blocks.last().unwrap().1,
+        asset: asset.map(str::to_string),
+        asset_type: asset.map(|_| "B21".into()),
+        availability: blocks.to_vec(),
+        ..Default::default()
+    };
+    let day = 24 * H;
+    {
+        let mut c = app.db.conn().unwrap();
+        let export = [
+            // Down to nothing for seven hours tomorrow
+            notice(
+                "T1",
+                Some("Line 1"),
+                &[
+                    (d0 + 6 * H, d0 + 7 * H, 1444.0),
+                    (d0 + 7 * H, d0 + 14 * H, 0.0),
+                    (d0 + 14 * H, d0 + 16 * H, 1444.0),
+                ],
+            ),
+            // All of tomorrow at 1 000 MW, without a name
+            notice("T2", None, &[(d0 - 5 * day, d0 + 3 * day, 1000.0)]),
+            // The same line again on two days next week, an unplanned outage after that
+            notice(
+                "T3",
+                Some("Line 1"),
+                &[(d0 + 5 * day, d0 + 5 * day + 10 * H, 1444.0)],
+            ),
+            notice(
+                "T4",
+                Some("Line 1"),
+                &[(d0 + 6 * day, d0 + 6 * day + 10 * H, 500.0)],
+            ),
+            Notice {
+                business_type: Some("A54".into()),
+                asset_type: Some("B22".into()),
+                ..notice("T5", Some("Cable 1"), &[(d0 + 8 * day, d0 + 9 * day, 0.0)])
+            },
+            // Too far ahead to be listed, and one that ended a month ago at 1 500 MW
+            notice("T6", None, &[(d0 + 20 * day, d0 + 21 * day, 0.0)]),
+            notice("T7", None, &[(d0 - 31 * day, d0 - 30 * day, 1500.0)]),
+            // A cancelled one is not stored
+            Notice {
+                active: false,
+                ..notice("T8", None, &[(d0, d0 + day, 1.0)])
+            },
+            // An older revision of T2 that paging returned as well
+            Notice {
+                revision: Some(2),
+                ..notice("T2", None, &[(d0, d0 + day, 9999.0)])
+            },
+        ];
+        assert_eq!(
+            queries::replace_transmission(&mut c, "NO2", "DE-LU", d0 - 2 * day, &export, 1)
+                .unwrap(),
+            7
+        );
+        // The other direction only has something later
+        let import = [notice("T9", None, &[(d0 + 2 * day, d0 + 3 * day, 700.0)])];
+        queries::replace_transmission(&mut c, "DE-LU", "NO2", d0 - 2 * day, &import, 1).unwrap();
+        // The market schedules 500 MW out of NO2 every hour tomorrow, also while T1 says 0
+        let rows: Vec<(i64, String, f64)> = (0..len)
+            .map(|h| (d0 + h * H, "PT60M".to_string(), 500.0))
+            .collect();
+        queries::upsert_plan(&mut c, PlanKind::Schedule, "NO2", "DE-LU", &rows).unwrap();
+    }
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (s, v) = get_local("/api/v2/local/transmission?area=NO2").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["day"], date.to_string());
+    assert_eq!(v["unit"], "MW");
+    assert!(v["source"].as_str().unwrap().contains("ENTSO-e"));
+    assert_eq!(v["data"].as_array().unwrap().len(), 1);
+    let borders = v["data"][0]["borders"].as_array().unwrap();
+    assert_eq!(borders.len(), 2, "{borders:?}");
+    let b = &borders[0];
+    assert_eq!(
+        (&b["neighbour"], &b["direction"], &b["from"], &b["to"]),
+        (
+            &json!("DE-LU"),
+            &json!("export"),
+            &json!("NO2"),
+            &json!("DE-LU")
+        )
+    );
+    // The most any notice of the direction states, the one a month ago included
+    assert_eq!(b["highest_stated_mw"], 1500.0);
+    let d = &b["day"];
+    // T2 covers the whole day, T1 takes it to 0 for seven hours
+    assert_eq!(d["available_mw"], json!({ "min": 0.0, "max": 1000.0 }));
+    assert_eq!(d["hours"], len as f64);
+    assert_eq!(d["hours_at_min"], 7.0);
+    assert_eq!(d["below_highest_mw"], 1500.0);
+    assert_eq!(
+        d["scheduled"],
+        json!({ "hours": len, "max_mw": 500.0, "hours_above_available": 7 })
+    );
+    let notices = d["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 2);
+    let n = &notices[0];
+    assert_eq!(n["id"], "T1");
+    assert_eq!(n["type"], "planned");
+    assert_eq!(n["asset"], "Line 1");
+    assert_eq!(n["asset_type"], "AC line");
+    assert_eq!(n["available_mw"], json!({ "min": 0.0, "max": 1444.0 }));
+    assert_eq!(n["hours"], 10.0);
+    assert_eq!(n["start"], d0 + 6 * H);
+    // The other notice in the day, and over all its eight days
+    assert_eq!(notices[1]["id"], "T2");
+    assert_eq!(notices[1]["revision"], 3);
+    assert!(notices[1]["asset"].is_null());
+    assert_eq!(notices[1]["hours"], len as f64);
+    assert_eq!(
+        notices[1]["available_mw_whole_notice"],
+        json!({ "min": 1000.0, "max": 1000.0 })
+    );
+    // The two weeks after: the days of Line 1 as one work, then the cable
+    let ahead = b["ahead"].as_array().unwrap();
+    assert_eq!(ahead.len(), 2, "{ahead:?}");
+    assert_eq!(ahead[0]["asset"], "Line 1");
+    assert_eq!(ahead[0]["notices"], 2);
+    assert_eq!(ahead[0]["start"], d0 + 5 * day);
+    assert_eq!(ahead[0]["end"], d0 + 6 * day + 10 * H);
+    assert_eq!(
+        ahead[0]["available_mw"],
+        json!({ "min": 500.0, "max": 1444.0 })
+    );
+    assert_eq!(ahead[1]["type"], "unplanned");
+    assert_eq!(ahead[1]["asset_type"], "DC link");
+    // Into NO2 nothing is out tomorrow, but something is on its way
+    let b = &borders[1];
+    assert_eq!(b["direction"], "import");
+    assert_eq!(b["from"], "DE-LU");
+    assert!(b["day"].is_null());
+    assert_eq!(b["ahead"].as_array().unwrap().len(), 1);
+    // The same border from the other side, where DE-LU imports from NO2
+    let (_, v) = get_local("/api/v2/local/transmission?area=DE-LU").await;
+    let borders = v["data"][0]["borders"].as_array().unwrap();
+    let dirs: Vec<(&str, &str)> = borders
+        .iter()
+        .map(|b| {
+            (
+                b["neighbour"].as_str().unwrap(),
+                b["direction"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(dirs, [("NO2", "export"), ("NO2", "import")]);
+    assert_eq!(borders[1]["day"]["hours_at_min"], 7.0);
+    // A zone without notices has no borders, and every zone is listed without a scope
+    let (_, v) = get_local("/api/v2/local/transmission?area=SE3").await;
+    assert_eq!(v["data"][0]["borders"], json!([]));
+    let (_, v) = get_local("/api/v2/local/transmission").await;
+    assert!(v["data"].as_array().unwrap().len() > 30);
+    assert!(v["updated"].is_null());
+    let (s, _) = get_local("/api/v2/local/transmission?day=tomorrow").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = get_local("/api/v2/local/transmission?area=XX").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Without the token there is nothing
+    let router = super::news_router(app.clone());
+    let (s, _) = send(router, "GET", "/api/v2/local/transmission", None, "").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn local_weather() {
+    use crate::weather::Day;
+    let app = test_app();
+    let date = crate::timeutil::add_days(today(&crate::timeutil::market_tz()), 1);
+    let day = |offset: i64, temp: f64, complete: bool| Day {
+        date: crate::timeutil::add_days(date, offset),
+        hours: if complete { 24 } else { 9 },
+        complete,
+        resolution: if offset > 2 { 6 } else { 1 },
+        temp_avg: temp,
+        temp_min: temp - 3.04,
+        temp_max: temp + 2.96,
+        wind_avg: Some(4.26),
+        wind_max: Some(9.0),
+        precipitation: (offset <= 2).then_some(1.24),
+        cloud: Some(87.6),
+    };
+    {
+        let mut c = app.db.conn().unwrap();
+        // Ten days before, milder the further back; the coldest day of them four days ago
+        let mut days: Vec<Day> = (-10..0).map(|o| day(o, -(o as f64), true)).collect();
+        days[6].temp_avg = -9.5;
+        // A day that was only partly stored does not count
+        days[8] = day(-2, -30.0, false);
+        days.extend([day(0, -8.26, true), day(1, -12.0, true), day(3, 2.0, false)]);
+        queries::upsert_weather_days(&mut c, "SE3", &days, 1).unwrap();
+        assert_eq!(queries::weather_days(&c, "SE3").unwrap(), days);
+        // A shorter forecast takes away the days the longer one reached
+        let last = crate::timeutil::add_days(date, 1).to_string();
+        assert_eq!(
+            queries::remove_weather_days_after(&c, "SE3", &last).unwrap(),
+            1
+        );
+        queries::upsert_weather_days(&mut c, "SE3", &[day(3, 2.0, false)], 1).unwrap();
+    }
+    let get_local = |path: &'static str| {
+        let router = super::news_router(app.clone());
+        async move {
+            let (s, body) = send(router, "GET", path, Some("test-token-0123456789"), "").await;
+            (s, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (s, v) = get_local("/api/v2/local/weather?area=SE3").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["day"], date.to_string());
+    assert_eq!(v["license"], "CC BY 4.0");
+    assert!(v["source"].as_str().unwrap().contains("MET Norway"));
+    assert_eq!(v["data"].as_array().unwrap().len(), 1);
+    let z = &v["data"][0];
+    assert_eq!(z["forecast"], true);
+    assert_eq!(z["points"][0]["name"], "Stockholm");
+    assert_eq!(
+        z["day"]["temperature_c"],
+        json!({ "avg": -8.3, "min": -11.3, "max": -5.3 })
+    );
+    assert_eq!(z["day"]["wind_ms"], json!({ "avg": 4.3, "max": 9.0 }));
+    assert_eq!(z["day"]["precipitation_mm"], 1.2);
+    assert_eq!(z["day"]["cloud_pct"], 88.0);
+    assert_eq!(z["day"]["resolution_hours"], 1);
+    let h = &z["history"];
+    // Nine complete days before it; the day before was 1.0
+    assert_eq!(h["days"], 9);
+    assert_eq!(
+        h["prev_day"],
+        json!({ "temperature_c": 1.0, "diff_c": -9.3 })
+    );
+    assert_eq!(h["prev_7_days"]["days"], 6);
+    assert!(h["prev_30_days"].is_null(), "{h}");
+    // As cold four days ago (-9.5), and as warm the day before
+    assert_eq!(h["coldest_since"]["days"], 4);
+    assert_eq!(h["coldest_since"]["temperature_c"], -9.5);
+    assert_eq!(h["warmest_since"]["days"], 1);
+    let ahead = z["ahead"].as_array().unwrap();
+    assert_eq!(ahead.len(), 2);
+    assert_eq!(ahead[0]["temperature_c"]["avg"], -12.0);
+    assert_eq!(ahead[1]["complete"], false);
+    assert_eq!(ahead[1]["resolution_hours"], 6);
+    assert!(ahead[1]["precipitation_mm"].is_null());
+
+    // The day after is the coldest of the history
+    let path: &'static str = Box::leak(
+        format!(
+            "/api/v2/local/weather?area=se3&day={}",
+            crate::timeutil::add_days(date, 1)
+        )
+        .into_boxed_str(),
+    );
+    let (_, v) = get_local(path).await;
+    let h = &v["data"][0]["history"];
+    assert_eq!(
+        h["coldest_since"],
+        json!({ "date": null, "days": 10, "record": true })
+    );
+    assert_eq!(h["prev_day"]["diff_c"], -3.7);
+
+    // Every zone, also those without weather; a day long ago was no forecast
+    let (s, v) = get_local("/api/v2/local/weather?day=2020-01-01").await;
+    assert_eq!(s, StatusCode::OK);
+    let zones = v["data"].as_array().unwrap();
+    assert!(zones.len() > 30);
+    let no2 = zones.iter().find(|z| z["area"] == "NO2").unwrap();
+    assert!(no2["day"].is_null() && no2["history"].is_null());
+    assert_eq!(no2["forecast"], false);
+    assert_eq!(no2["ahead"], json!([]));
+    assert!(v["updated"].is_null());
+    let (s, _) = get_local("/api/v2/local/weather?day=tomorrow").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = get_local("/api/v2/local/weather?area=XX").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Not on the public port
+    let (s, _, _) = get(&app, "/api/v2/local/weather").await;
+    assert_ne!(s, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn planned_flows_api() {
     use crate::db::queries::PlanKind;
     let app = test_app();
@@ -1736,6 +2084,52 @@ async fn send(
     let status = res.status();
     let body = res.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8_lossy(&body).to_string())
+}
+
+#[tokio::test]
+async fn news_service_is_closed_without_a_token() {
+    let item = r#"{"slug": "elpris-vinter", "country": "sv", "importance": 2,
+        "texts": {"sv": {"title": "Elpriset i vinter", "paragraphs": ["Text."]}}}"#;
+    // No token, or one too short to be a secret: nothing is let in, with or without a token
+    for (configured, given) in [
+        (None, None),
+        (None, Some("test-token-0123456789")),
+        (Some("short"), Some("short")),
+        (Some("123456789012345"), Some("123456789012345")),
+    ] {
+        let app = test_app_with_news_token(configured);
+        let local = || super::news_router(app.clone());
+        for (method, uri, body) in [
+            ("POST", "/api/v2/news", item),
+            ("POST", "/api/v2/news?dry_run=1", item),
+            ("DELETE", "/api/v2/news/2026-01-01-elpris-vinter", ""),
+            ("GET", "/api/v2/local/zones", ""),
+            ("GET", "/api/v2/local/weather", ""),
+        ] {
+            let (s, body) = send(local(), method, uri, given, body).await;
+            assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+            assert!(body.contains("SPOTWEB_NEWS_TOKEN"), "{body}");
+        }
+        let (_, body, _) = get(&app, "/api/v2/news?country=sv&lang=sv").await;
+        assert!(!body.contains("elpris-vinter"), "nothing was stored");
+        // The public site is not affected
+        let (s, _, _) = get(&app, "/").await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    // Sixteen characters is enough, and then the token decides
+    let app = test_app_with_news_token(Some("1234567890123456"));
+    let local = || super::news_router(app.clone());
+    let (s, _) = send(local(), "GET", "/api/v2/local/zones", None, "").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = send(
+        local(),
+        "GET",
+        "/api/v2/local/zones",
+        Some("1234567890123456"),
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -1911,6 +2305,9 @@ async fn news_push_is_local_only() {
     )
     .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // The sitemap keeps its news urls for a while, but not past a push
+    let (_, body, _) = get(&app, "/sitemap.xml").await;
+    assert!(!body.contains("/news/sv"));
     let (s, body) = send(
         local(),
         "POST",
@@ -1923,6 +2320,8 @@ async fn news_push_is_local_only() {
     let v: Value = serde_json::from_str(&body).unwrap();
     let id = v["id"].as_str().unwrap().to_string();
     assert!(id.ends_with("-elpris-vinter"));
+    let (_, body, _) = get(&app, "/sitemap.xml").await;
+    assert!(body.contains("/news/sv?lang=sv"), "new list in the sitemap");
     let (_, body, _) = get(&app, "/api/v2/news?country=sv&lang=sv").await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["data"][0]["id"], id);
@@ -2179,4 +2578,164 @@ async fn status_never_shows_secrets() {
     let jobs = v["jobs"].as_array().unwrap();
     assert!(jobs.len() > leaks.len(), "{body}");
     assert!(body.contains("https://web-api.tp.entsoe.eu/api)"), "{body}");
+}
+
+#[tokio::test]
+async fn request_parameters_that_become_cache_keys_are_checked() {
+    let app = test_app();
+    let d = today(&crate::timeutil::stockholm());
+    // `interval` is a resolution or `auto`, in any case
+    for iv in ["PT15M", "pt60m", "auto", "PT1H"] {
+        for uri in [
+            format!("/api/v2/spot?period=hourly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/hass?area=SE1&currency=SEK&interval={iv}"),
+            format!("/api/v2/cheapest?area=SE1&hours=1&interval={iv}"),
+        ] {
+            let (s, body, _) = get(&app, &uri).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        }
+    }
+    let long = "x".repeat(2000);
+    for iv in ["PT15M%20x", "PT-15M", "PT15M;", "åäö", long.as_str()] {
+        for uri in [
+            format!("/api/v2/spot?period=hourly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/spot?period=monthly&area=SE1&startDate={d}&endDate={d}&interval={iv}"),
+            format!("/api/v2/hass?area=SE1&currency=SEK&interval={iv}"),
+            format!("/api/v2/cheapest?area=SE1&hours=1&interval={iv}"),
+        ] {
+            let (s, body, _) = get(&app, &uri).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}");
+            assert!(body.contains("Interval not valid"), "{body}");
+        }
+    }
+
+    // News: known countries and real days only
+    let (s, body) = send(
+        super::news_router(app.clone()),
+        "POST",
+        "/api/v2/news",
+        Some("test-token-0123456789"),
+        r#"{"slug":"checked-params","day":"2026-11-20","country":"sv","published":1000,
+            "texts":{"en":{"title":"Checked","paragraphs":["Text."]}}}"#,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    for (uri, found) in [
+        ("/api/v2/news", true),
+        ("/api/v2/news?country=sv", true),
+        (
+            "/api/v2/news?country=SV&day=2026-11-20&min_importance=-5",
+            true,
+        ),
+        ("/api/v2/news?day=2026-11-21", false),
+        ("/api/v2/news?country=", false),
+        ("/api/v2/news?country=no", false),
+        ("/api/v2/news?min_importance=99", false),
+        ("/api/v2/news?before=1000", false),
+        ("/api/v2/news?before=1001", true),
+    ] {
+        let (s, body, _) = get(&app, uri).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(body.contains("checked-params"), found, "{uri}: {body}");
+    }
+    for uri in [
+        "/api/v2/news?country=xx",
+        "/api/v2/news?country=sweden",
+        "/api/v2/news?day=yesterday",
+        "/api/v2/news?day=2026-13-01",
+    ] {
+        let (s, body, _) = get(&app, uri).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+
+    // A news page is only looked up for something that can be an id
+    let (s, _, _) = get(&app, "/news/2026-11-20-checked-params").await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = get(&app, "/news/2026-11-20-CHECKED-params").await;
+    assert_eq!(s, StatusCode::OK, "ids are matched in lowercase");
+    for id in [
+        "2026-11-20-no-such-item",
+        "x",
+        "a_b_c_d_e",
+        &"a".repeat(101),
+    ] {
+        let (s, _, _) = get(&app, &format!("/news/{id}")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{id}");
+    }
+    // Older pages of a list are read without the cache and still work
+    let (s, body, _) = get(&app, "/news/sv?before=1001&all_langs=1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Checked"), "{body}");
+    let (s, body, _) = get(&app, "/news/sv?before=1000&all_langs=1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!body.contains("Checked"), "{body}");
+
+    // Months: from the start of the history to this month
+    let this = d.strftime("%Y-%m").to_string();
+    for (month, status) in [
+        (this.as_str(), StatusCode::OK),
+        ("2021-01", StatusCode::OK),
+        ("2020-12", StatusCode::BAD_REQUEST),
+        ("0000-01", StatusCode::BAD_REQUEST),
+        ("9999-12", StatusCode::BAD_REQUEST),
+    ] {
+        let (s, body, _) = get(&app, &format!("/api/v2/month?area=SE1&month={month}")).await;
+        assert_eq!(s, status, "{month}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn month_comparisons_share_one_history() {
+    use jiff::ToSpan;
+    let tz = crate::timeutil::stockholm();
+    let this = today(&tz).first_of_month();
+    let prev = this.checked_sub(1.month()).unwrap();
+    let older = this.checked_sub(2.months()).unwrap();
+    let seeded = || {
+        let app = test_app();
+        let mut c = app.db.conn().unwrap();
+        let mut rows = vec![];
+        for (month, price) in [(prev, 100.0), (older, 20.0)] {
+            for day in [9, 10] {
+                let (s, e) = day_range(&tz, month.checked_add((day - 1).days()).unwrap());
+                let mut t = s;
+                while t <= e {
+                    rows.push((t, "PT15M".to_string(), price + day as f64));
+                    t += 900_000;
+                }
+            }
+        }
+        queries::upsert_spot(&mut c, "sv", "SE1", &rows).unwrap();
+        drop(c);
+        app
+    };
+    let uri =
+        |m: jiff::civil::Date| format!("/api/v2/month?area=SE1&month={}", m.strftime("%Y-%m"));
+
+    // Asked first or after other months, a month gets the same answer
+    let cold = seeded();
+    let (s, cold_prev, _) = get(&cold, &uri(prev)).await;
+    assert_eq!(s, StatusCode::OK, "{cold_prev}");
+    let v: Value = serde_json::from_str(&cold_prev).unwrap();
+    let z = &v["data"][0];
+    assert!(z["days"].as_i64().unwrap() >= 2, "{cold_prev}");
+    assert_eq!(z["prev_month"]["avg"], 29.5, "{cold_prev}");
+    assert!(z["cheapest_day"]["avg"].as_f64().unwrap() <= 109.0);
+
+    let app = seeded();
+    let (s, body, _) = get(&app, &uri(this)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let entries = app.cache.len();
+    let (_, warm_prev, _) = get(&app, &uri(prev)).await;
+    assert_eq!(warm_prev, cold_prev);
+    let (s, body, _) = get(&app, &uri(older)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["data"][0]["avg"], 29.5, "{body}");
+    assert_eq!(v["data"][0]["days"], 2, "{body}");
+    assert_eq!(
+        app.cache.len(),
+        entries,
+        "other months are answered from the history that is already loaded"
+    );
 }

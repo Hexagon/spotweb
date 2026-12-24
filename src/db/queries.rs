@@ -8,6 +8,8 @@ use serde::Serialize;
 
 use crate::price::SpotRow;
 use crate::secrets::Public;
+use crate::transmission::Notice as TransmissionNotice;
+use crate::weather::{Day as WeatherDay, Step as WeatherStep};
 
 // ---------------------------------------------------------------------------
 // Spot prices
@@ -1062,17 +1064,30 @@ pub struct JobStatus {
     /// `true` unless the job failed as a whole (kept for compatibility, see `status`)
     pub ok: Option<bool>,
     pub status: RunStatus,
-    /// Public (`/api/v2/status`), so only [`Public`] text: secrets masked, URL queries dropped
+    /// Public (`/api/v2/status`). The summary spotweb wrote of a run that did not fail, or
+    /// `failed: <class>` with the kind of error (see [`crate::secrets::error_class`]). The text
+    /// of an error is never shown: it is in the log.
     pub message: Option<Public>,
     /// Areas that failed in a `partial` run
     pub failures: Vec<PublicFailure>,
 }
 
-/// [`AreaFailure`] as shown publicly
+/// [`AreaFailure`] as shown publicly: the area and the kind of error
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct PublicFailure {
     pub area: Public,
     pub error: Public,
+}
+
+/// The name of an area, border or direction as spotweb writes it (`SE3`, `SE3>FI`,
+/// `schedule:SE3>FI`). Anything else is not a name of ours and is not shown.
+fn public_area(area: &str) -> Public {
+    let ok = !area.is_empty()
+        && area.len() <= 40
+        && area
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '>' | ':'));
+    Public::new(if ok { area } else { "other" })
 }
 
 /// Start of the latest run of `job` that succeeded, at least for some zones
@@ -1104,12 +1119,25 @@ pub fn latest_job_runs(c: &Connection) -> rusqlite::Result<Vec<JobStatus>> {
             finished: r.get::<_, Option<i64>>(2)?.map(crate::timeutil::js_iso),
             ok,
             status,
-            // Sanitized on read too: runs before 2.14.3 may have stored the API token in an error
-            message: r.get::<_, Option<String>>(4)?.map(|m| Public::new(&m)),
+            // The stored text of an error stays in the database: only its kind is shown
+            message: r.get::<_, Option<String>>(4)?.map(|m| match status {
+                RunStatus::Failed => {
+                    Public::new(&format!("failed: {}", crate::secrets::error_class(&m)))
+                }
+                RunStatus::Interrupted => Public::new("interrupted"),
+                // Written by spotweb from counts; masked all the same
+                _ => Public::new(&m),
+            }),
             failures: r
                 .get::<_, Option<String>>(6)?
-                .and_then(|f| serde_json::from_str(&f).ok())
-                .unwrap_or_default(),
+                .and_then(|f| serde_json::from_str::<Vec<PublicFailure>>(&f).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| PublicFailure {
+                    area: public_area(&f.area),
+                    error: Public::new(crate::secrets::error_class(&f.error)),
+                })
+                .collect(),
         })
     })?;
     rows.collect()
@@ -1487,6 +1515,282 @@ pub fn forecast_rows(
         ))
     })?;
     rows.collect()
+}
+
+// ---------------------------------------------------------------------------
+// Weather
+// ---------------------------------------------------------------------------
+
+/// Store a new forecast for an area: its steps replace everything stored from the first of
+/// them on, and what lies before it is kept. Returns the number of rows written.
+pub fn replace_weather(
+    c: &mut Connection,
+    area: &str,
+    steps: &[WeatherStep],
+) -> rusqlite::Result<usize> {
+    let Some(first) = steps.iter().map(|s| s.start).min() else {
+        return Ok(0);
+    };
+    let tx = c.transaction()?;
+    tx.execute(
+        "DELETE FROM weather WHERE area = ?1 AND period >= ?2",
+        params![area, first],
+    )?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO weather (area, period, hours, temperature, wind, precipitation, cloud)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (area, period) DO UPDATE SET hours = excluded.hours,
+                 temperature = excluded.temperature, wind = excluded.wind,
+                 precipitation = excluded.precipitation, cloud = excluded.cloud",
+        )?;
+        for s in steps {
+            st.execute(params![
+                area,
+                s.start,
+                s.hours,
+                s.temperature,
+                s.wind,
+                s.precipitation,
+                s.cloud
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(steps.len())
+}
+
+/// The stored steps of an area that start in `[from, to)`, oldest first
+pub fn weather_steps(
+    c: &Connection,
+    area: &str,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<WeatherStep>> {
+    let mut st = c.prepare_cached(
+        "SELECT period, hours, temperature, wind, precipitation, cloud FROM weather
+         WHERE area = ?1 AND period >= ?2 AND period < ?3 ORDER BY period",
+    )?;
+    let rows = st.query_map(params![area, from, to], |r| {
+        Ok(WeatherStep {
+            start: r.get(0)?,
+            hours: r.get(1)?,
+            temperature: r.get(2)?,
+            wind: r.get(3)?,
+            precipitation: r.get(4)?,
+            cloud: r.get(5)?,
+            six_hours: None,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Remove steps that start before `before`. Returns the number of rows removed.
+pub fn prune_weather(c: &Connection, before: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM weather WHERE period < ?1", params![before])
+}
+
+/// Store the days of an area, replacing the ones already there
+pub fn upsert_weather_days(
+    c: &mut Connection,
+    area: &str,
+    days: &[WeatherDay],
+    now: i64,
+) -> rusqlite::Result<()> {
+    let tx = c.transaction()?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT OR REPLACE INTO weather_day (area, day, hours, complete, resolution, temp_avg,
+                 temp_min, temp_max, wind_avg, wind_max, precipitation, cloud, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?;
+        for d in days {
+            st.execute(params![
+                area,
+                d.date.to_string(),
+                d.hours,
+                d.complete,
+                d.resolution,
+                d.temp_avg,
+                d.temp_min,
+                d.temp_max,
+                d.wind_avg,
+                d.wind_max,
+                d.precipitation,
+                d.cloud,
+                now
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Remove the days of an area after `last`: days an earlier, longer forecast reached
+pub fn remove_weather_days_after(
+    c: &Connection,
+    area: &str,
+    last: &str,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM weather_day WHERE area = ?1 AND day > ?2",
+        params![area, last],
+    )
+}
+
+/// The stored days of an area, oldest first
+pub fn weather_days(c: &Connection, area: &str) -> rusqlite::Result<Vec<WeatherDay>> {
+    let mut st = c.prepare_cached(
+        "SELECT day, hours, complete, resolution, temp_avg, temp_min, temp_max, wind_avg,
+                wind_max, precipitation, cloud
+         FROM weather_day WHERE area = ?1 ORDER BY day",
+    )?;
+    let rows = st.query_map(params![area], |r| {
+        let day: String = r.get(0)?;
+        Ok((
+            day,
+            WeatherDay {
+                date: jiff::civil::Date::MIN,
+                hours: r.get(1)?,
+                complete: r.get(2)?,
+                resolution: r.get(3)?,
+                temp_avg: r.get(4)?,
+                temp_min: r.get(5)?,
+                temp_max: r.get(6)?,
+                wind_avg: r.get(7)?,
+                wind_max: r.get(8)?,
+                precipitation: r.get(9)?,
+                cloud: r.get(10)?,
+            },
+        ))
+    })?;
+    // A day that does not parse cannot have been written by `upsert_weather_days`
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(|(day, d)| {
+            Some(WeatherDay {
+                date: day.parse().ok()?,
+                ..d
+            })
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Transmission outages
+// ---------------------------------------------------------------------------
+
+/// Store what ENTSO-e answered for one direction of a border when asked from `window_start`
+/// on: the active notices replace every stored notice of the direction that ends after
+/// `window_start`, so a notice that was cancelled or is no longer published goes away. Notices
+/// that ended before it are kept. Returns the number of notices stored.
+pub fn replace_transmission(
+    c: &mut Connection,
+    from: &str,
+    to: &str,
+    window_start: i64,
+    notices: &[TransmissionNotice],
+    now: i64,
+) -> rusqlite::Result<usize> {
+    // Paging can return a document twice, and in more than one revision: the latest counts
+    let mut latest: HashMap<(&str, i64), &TransmissionNotice> = HashMap::new();
+    for n in notices {
+        let e = latest.entry((n.mrid.as_str(), n.ts)).or_insert(n);
+        if n.revision > e.revision {
+            *e = n;
+        }
+    }
+    let tx = c.transaction()?;
+    tx.execute(
+        "DELETE FROM transmission_outage WHERE from_area = ?1 AND to_area = ?2 AND end_date > ?3",
+        params![from, to, window_start],
+    )?;
+    let mut stored = 0;
+    {
+        let mut ins = tx.prepare_cached(
+            "INSERT OR REPLACE INTO transmission_outage (from_area, to_area, mrid, ts, revision,
+                 business_type, published, start_date, end_date, asset, asset_type, location,
+                 reason_code, reason_text, availability, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        )?;
+        for n in latest.values().filter(|n| n.active) {
+            let availability = serde_json::to_string(&n.availability)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            stored += ins.execute(params![
+                from,
+                to,
+                n.mrid,
+                n.ts,
+                n.revision,
+                n.business_type,
+                n.published,
+                n.start,
+                n.end,
+                n.asset,
+                n.asset_type,
+                n.location,
+                n.reason_code,
+                n.reason_text,
+                availability,
+                now
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// Notices that overlap `[from, to)` as `(from area, to area, notice)`, by direction and start
+pub fn transmission_notices(
+    c: &Connection,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<(String, String, TransmissionNotice)>> {
+    let mut st = c.prepare_cached(
+        "SELECT from_area, to_area, mrid, ts, revision, business_type, published, start_date,
+                end_date, asset, asset_type, location, reason_code, reason_text, availability
+         FROM transmission_outage WHERE end_date > ?1 AND start_date < ?2
+         ORDER BY from_area, to_area, start_date, mrid, ts",
+    )?;
+    let rows = st.query_map(params![from, to], |r| {
+        let availability: String = r.get(14)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            TransmissionNotice {
+                mrid: r.get(2)?,
+                ts: r.get(3)?,
+                revision: r.get(4)?,
+                active: true,
+                business_type: r.get(5)?,
+                published: r.get(6)?,
+                start: r.get(7)?,
+                end: r.get(8)?,
+                asset: r.get(9)?,
+                asset_type: r.get(10)?,
+                location: r.get(11)?,
+                reason_code: r.get(12)?,
+                reason_text: r.get(13)?,
+                domains: None,
+                availability: serde_json::from_str(&availability).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        14,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?,
+            },
+        ))
+    })?;
+    rows.collect()
+}
+
+/// Remove notices that ended before `before`. Returns the number of rows removed.
+pub fn prune_transmission(c: &Connection, before: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM transmission_outage WHERE end_date < ?1",
+        params![before],
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2122,7 +2426,7 @@ mod tests {
         assert_eq!(get("prices").ok, Some(true));
         assert_eq!(get("prices").failures.len(), 1);
         assert_eq!(&*get("prices").failures[0].area, "SE2");
-        assert_eq!(&*get("prices").failures[0].error, "upstream timeout");
+        assert_eq!(&*get("prices").failures[0].error, "upstream_timeout");
         assert_eq!(get("outages").status, RunStatus::Running);
     }
 
@@ -2157,10 +2461,72 @@ mod tests {
         let json = serde_json::to_string(&runs).unwrap();
         assert!(!json.contains("tok-1"), "{json}");
         assert!(!json.contains("securityToken"), "{json}");
+        // Only the kind of error is shown, never its text
+        assert!(!json.contains("https://x/api"), "{json}");
+        let load = runs.iter().find(|r| r.job == "load").unwrap();
+        assert_eq!(load.message.as_deref(), Some("failed: connection"));
+        assert_eq!(&*load.failures[0].area, "SE2");
+        assert_eq!(&*load.failures[0].error, "connection");
+    }
+
+    #[test]
+    fn job_status_shows_the_kind_of_error_only() {
+        let db = Db::open_memory();
+        let c = db.conn().unwrap();
+        let text =
+            "all price requests failed: SE1: ENTSO-e: HTTP 503; SE2: <html>secret page</html>";
+        let p = job_started(&c, "prices", 1).unwrap();
+        let f = vec![
+            AreaFailure {
+                area: "schedule:SE3>FI".into(),
+                error: "parsing: unexpected <b>text from outside</b>".into(),
+            },
+            AreaFailure {
+                area: "not a name: <script>".into(),
+                error: "ENTSO-e: 429 rate limited".into(),
+            },
+        ];
+        job_finished(&c, p, 2, RunStatus::Failed, text, &f).unwrap();
+        let ok = job_started(&c, "load", 1).unwrap();
+        job_finished(
+            &c,
+            ok,
+            2,
+            RunStatus::Partial,
+            "stored 10 load rows, 1 areas failed",
+            &[],
+        )
+        .unwrap();
+        let runs = latest_job_runs(&c).unwrap();
+        let json = serde_json::to_string(&runs).unwrap();
         assert!(
-            json.contains("error sending request for url (https://x/api)"),
+            !json.contains("secret page") && !json.contains("from outside"),
             "{json}"
         );
+        assert!(!json.contains("script"), "{json}");
+        let get = |j: &str| runs.iter().find(|r| r.job == j).unwrap();
+        assert_eq!(get("prices").message.as_deref(), Some("failed: http_5xx"));
+        let shown: Vec<(&str, &str)> = get("prices")
+            .failures
+            .iter()
+            .map(|f| (&*f.area, &*f.error))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![("schedule:SE3>FI", "other"), ("other", "rate_limited")]
+        );
+        // The summary of a run that did not fail is spotweb's own and is shown
+        assert_eq!(
+            get("load").message.as_deref(),
+            Some("stored 10 load rows, 1 areas failed")
+        );
+        // The text is still in the database, for whoever can read that
+        let stored: String = c
+            .query_row("SELECT message FROM job_run WHERE id = ?1", [p], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(stored.contains("HTTP 503"));
     }
 
     #[test]
@@ -2183,7 +2549,7 @@ mod tests {
             o.finished.as_deref(),
             Some(crate::timeutil::js_iso(4).as_str())
         );
-        assert_eq!(o.message.as_deref(), Some("server restarted"));
+        assert_eq!(o.message.as_deref(), Some("interrupted"));
         assert_eq!(
             serde_json::to_value(o.status).unwrap(),
             serde_json::json!("interrupted")

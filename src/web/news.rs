@@ -3,6 +3,9 @@
 //! local news service (`news_router`); see `crate::news`.
 #![allow(clippy::result_large_err)]
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -201,6 +204,9 @@ pub async fn key(
     let key = key.to_ascii_lowercase();
     if let Some(c) = find_country(&key) {
         return list(&st, &uri, &headers, Scope::Country(c.id), &q).await;
+    }
+    if !news::valid_id(&key) {
+        return Ok(not_found_page(&st, &uri, &headers).await);
     }
     article(&st, &key, &uri, &headers).await
 }
@@ -608,11 +614,28 @@ pub async fn api_list(State(st): State<WebState>, Query(q): Query<ApiQuery>) -> 
         },
         None => None,
     };
+    // An empty `country=` gives the news about no particular country
+    let country = match q.country.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(c) => match find_country(&c.to_ascii_lowercase()) {
+            Some(c) => Some(c.id.to_string()),
+            None => return api_err(StatusCode::BAD_REQUEST, "unknown country"),
+        },
+    };
+    let day = match q.day.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(d) => match d.parse::<jiff::civil::Date>() {
+            Ok(d) => Some(d.to_string()),
+            Err(_) => return api_err(StatusCode::BAD_REQUEST, "day must be YYYY-MM-DD"),
+        },
+    };
     let f = NewsFilter {
         area,
-        country: q.country.map(|c| c.to_ascii_lowercase()),
-        day: q.day,
-        min_importance: q.min_importance.unwrap_or(0),
+        country,
+        day,
+        // Items have importance 1-3
+        min_importance: q.min_importance.unwrap_or(0).clamp(0, 4),
         before: q.before,
         limit: q.limit.unwrap_or(20).clamp(1, 100),
     };
@@ -637,26 +660,38 @@ pub async fn api_list(State(st): State<WebState>, Query(q): Query<ApiQuery>) -> 
     )
 }
 
-/// Whether the request carries the news token (`Authorization: Bearer …`) when one is set,
-/// compared in constant time
-pub(super) fn authorized(st: &WebState, headers: &HeaderMap) -> bool {
-    let Some(token) = st.app.cfg.news_token.as_deref() else {
-        // Only reachable on loopback; without a token every local client may write
-        return true;
+/// Why a request to the local news service is refused
+pub(super) const NO_TOKEN_SET: &str =
+    "the news service is closed: SPOTWEB_NEWS_TOKEN is not set or too short";
+pub(super) const BAD_TOKEN: &str = "missing or wrong token";
+
+/// Checks the news token of a request (`Authorization: Bearer …`), compared in constant time.
+/// Loopback is not a boundary on a machine that runs other things, so without a token of at
+/// least [`crate::NEWS_TOKEN_MIN`] characters in the configuration every request is refused.
+pub(super) fn check_token(
+    st: &WebState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, &'static str)> {
+    let Some(token) = st.app.cfg.usable_news_token() else {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, NO_TOKEN_SET));
     };
-    let Some(given) = headers
+    let given = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    else {
-        return false;
-    };
-    given.len() == token.len()
-        && given
-            .bytes()
-            .zip(token.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let same = given.is_some_and(|given| {
+        given.len() == token.len()
+            && given
+                .bytes()
+                .zip(token.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0
+    });
+    if same {
+        Ok(())
+    } else {
+        Err((StatusCode::UNAUTHORIZED, BAD_TOKEN))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -673,8 +708,8 @@ pub async fn api_push(
     Query(q): Query<PushQuery>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !authorized(&st, &headers) {
-        return api_err(StatusCode::UNAUTHORIZED, "missing or wrong token");
+    if let Err((status, why)) = check_token(&st, &headers) {
+        return api_err(status, why);
     }
     let pushed: news::PushedItem = match serde_json::from_slice(&body) {
         Ok(p) => p,
@@ -738,8 +773,8 @@ pub async fn api_delete(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !authorized(&st, &headers) {
-        return api_err(StatusCode::UNAUTHORIZED, "missing or wrong token");
+    if let Err((status, why)) = check_token(&st, &headers) {
+        return api_err(status, why);
     }
     let res = st
         .app
@@ -764,11 +799,30 @@ fn list_languages(items: &[NewsRow]) -> Vec<&'static str> {
         .collect()
 }
 
+/// A path in the sitemap, the day it last changed and the languages it exists in
+pub type SitemapUrl = (String, Option<String>, Vec<&'static str>);
+
+/// How long the news urls of the sitemap are kept. Publishing or removing an item empties the
+/// `news` realm, so this only bounds how late an item drops out when it turns 30 days old.
+const SITEMAP_TTL: Duration = Duration::from_secs(600);
+
 /// News urls for the sitemap: the list pages in the languages they have items in, and the
-/// indexable items of the last 30 days, with the day they last changed and their languages
-pub async fn sitemap_urls(
-    st: &WebState,
-) -> anyhow::Result<Vec<(String, Option<String>, Vec<&'static str>)>> {
+/// indexable items of the last 30 days, with the day they last changed and their languages.
+/// Cached, since it takes a query per country and nothing in the request changes the answer.
+pub async fn sitemap_urls(st: &WebState) -> anyhow::Result<Arc<Vec<SitemapUrl>>> {
+    st.app
+        .cache
+        .get_or_load_weighed(
+            "news",
+            "sitemap".to_string(),
+            SITEMAP_TTL,
+            |urls: &Vec<SitemapUrl>| urls.iter().map(|u| u.0.len() + 96).sum(),
+            || load_sitemap_urls(st),
+        )
+        .await
+}
+
+async fn load_sitemap_urls(st: &WebState) -> anyhow::Result<Vec<SitemapUrl>> {
     let lists = st
         .app
         .db
