@@ -415,7 +415,7 @@ fn weighted(values: impl Iterator<Item = (Option<f64>, i64)>) -> Option<f64> {
         sum += v? * h as f64;
         hours += h;
     }
-    (hours > 0).then(|| sum / hours as f64)
+    (hours > 0).then_some(sum / hours as f64)
 }
 
 /// The local days of `tz` that `steps` (sorted) have something for, oldest first. A step counts

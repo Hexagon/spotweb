@@ -1310,6 +1310,8 @@ pub async fn weather(State(st): State<WebState>, Query(q): Query<DayQuery>) -> R
 
 /// Notices this far back count for `highest_stated_mw`
 const TRANSMISSION_BACK_DAYS: i64 = 90;
+/// Measured flows this far back count for `highest_flow_mw`
+const TRANSMISSION_FLOW_DAYS: i64 = 365;
 /// Notices that start this long after the day are listed under `ahead`
 const TRANSMISSION_AHEAD_DAYS: i64 = 14;
 
@@ -1321,12 +1323,15 @@ fn min_max(min: Option<f64>, max: Option<f64>) -> Value {
 }
 
 /// One direction of a border on the day `[day.0, day.1)`, from every stored notice of the
-/// direction and its scheduled exchange in the day (`(start of the hour, MW)`). `None` without
-/// a notice in the day or in the [`TRANSMISSION_AHEAD_DAYS`] days after it.
+/// direction, its scheduled exchange in the day (`(start of the hour, MW)`) and the highest
+/// flow measured in the direction. `prev` is the day before. `None` without a notice that
+/// states something in the day or in the [`TRANSMISSION_AHEAD_DAYS`] days after it.
 pub fn transmission_direction(
     notices: &[&crate::transmission::Notice],
     day: (i64, i64),
+    prev: (i64, i64),
     schedule: &[(i64, f64)],
+    highest_flow: Option<f64>,
 ) -> Option<Value> {
     use crate::transmission::{self as tr, Notice};
     fn kind(n: &Notice) -> Option<&str> {
@@ -1340,16 +1345,29 @@ pub fn transmission_direction(
         .copied()
         .filter(|n| n.stated(day.0, day.1).is_some())
         .collect();
-    let ahead_end = day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS;
+    // What comes after the day: notices that start then, and notices of the day that state
+    // less later on than they do in the day
+    let after = (day.1, day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS);
     let ahead: Vec<&Notice> = notices
         .iter()
         .copied()
-        .filter(|n| n.start >= day.1 && n.start < ahead_end)
+        .filter(
+            |n| match (n.stated(day.0, day.1), n.stated(after.0, after.1)) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(d), Some(a)) => a.min < d.min,
+            },
+        )
         .collect();
     if today.is_empty() && ahead.is_empty() {
         return None;
     }
     let highest = tr::highest(notices.iter().copied());
+    let reference = [highest, highest_flow]
+        .into_iter()
+        .flatten()
+        .reduce(f64::max);
+    let before = tr::day(notices, prev.0, prev.1, &[]).map(|d| d.available_mw);
     let day_json = tr::day(&today, day.0, day.1, schedule).map(|d| {
         let mut list: Vec<(&Notice, tr::Stated)> = today
             .iter()
@@ -1386,7 +1404,12 @@ pub fn transmission_direction(
             "available_mw": min_max(Some(d.available_mw.min), Some(d.available_mw.max)),
             "hours": d.available_mw.hours,
             "hours_at_min": d.hours_at_min,
-            "below_highest_mw": highest.map(|h| r1((h - d.available_mw.min).max(0.0))),
+            "below_reference_mw": reference.map(|r| r1((r - d.available_mw.min).max(0.0))),
+            "prev_day": before.map(|b| json!({
+                "available_mw": min_max(Some(b.min), Some(b.max)),
+                "hours": b.hours,
+            })),
+            "change_mw": before.map(|b| r1(d.available_mw.min - b.min)),
             "scheduled": d.scheduled.map(|s| json!({
                 "hours": s.hours,
                 "max_mw": r1(s.max_mw),
@@ -1395,7 +1418,7 @@ pub fn transmission_direction(
             "notices": list,
         })
     });
-    let ahead: Vec<Value> = tr::works(&ahead)
+    let ahead: Vec<Value> = tr::works(&ahead, after.0, after.1)
         .into_iter()
         .map(|w| {
             json!({
@@ -1404,13 +1427,17 @@ pub fn transmission_direction(
                 "type": kind(w.first),
                 "start": w.start,
                 "end": w.end,
+                "ongoing": w.start < day.1,
                 "notices": w.notices,
                 "available_mw": min_max(w.min, w.max),
+                "lowest_from": w.lowest_from,
             })
         })
         .collect();
     Some(json!({
         "highest_stated_mw": highest.map(r1),
+        "highest_flow_mw": highest_flow.map(r1),
+        "reference_mw": reference.map(r1),
         "day": day_json,
         "ahead": ahead,
     }))
@@ -1435,9 +1462,10 @@ pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>)
     };
     let (from, last) = day_range(&tz, date);
     let day = (from, last + 1);
+    let prev = (day_range(&tz, add_days(date, -1)).0, day.0);
     let loaded = async {
         let plan = data::outlook_plan(&st.app, day.0, day.1).await?;
-        let (notices, updated) = st
+        let (notices, flows, updated) = st
             .app
             .db
             .run(move |c| {
@@ -1447,14 +1475,15 @@ pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>)
                         day.0 - TRANSMISSION_BACK_DAYS * DAY_MS,
                         day.1 + TRANSMISSION_AHEAD_DAYS * DAY_MS,
                     )?,
+                    queries::highest_flows(c, day.0 - TRANSMISSION_FLOW_DAYS * DAY_MS)?,
                     queries::last_successful_run(c, "transmission")?,
                 ))
             })
             .await?;
-        anyhow::Ok((plan, notices, updated))
+        anyhow::Ok((plan, notices, flows, updated))
     }
     .await;
-    let (plan, notices, updated) = match loaded {
+    let (plan, notices, flows, updated) = match loaded {
         Ok(v) => v,
         Err(e) => return failed(e),
     };
@@ -1479,7 +1508,17 @@ pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>)
                     .collect()
             })
             .unwrap_or_default();
-        transmission_direction(by_direction.get(&(from, to))?, day, &schedule)
+        let highest_flow = flows
+            .iter()
+            .find(|(f, t, _)| f == from && t == to)
+            .map(|f| f.2);
+        transmission_direction(
+            by_direction.get(&(from, to))?,
+            day,
+            prev,
+            &schedule,
+            highest_flow,
+        )
     };
     let mut out = vec![];
     for c in COUNTRIES {
@@ -1525,6 +1564,7 @@ pub async fn transmission(State(st): State<WebState>, Query(q): Query<DayQuery>)
             "source": crate::transmission::SOURCE,
             "unit": "MW",
             "highest_stated_days": TRANSMISSION_BACK_DAYS,
+            "highest_flow_days": TRANSMISSION_FLOW_DAYS,
             "ahead_days": TRANSMISSION_AHEAD_DAYS,
             "updated": updated,
             "data": out,
