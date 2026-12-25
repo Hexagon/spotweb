@@ -586,8 +586,8 @@ fn summarize<T>(
 
 /// Where to start fetching prices for an area so that everything up to `end` is stored.
 /// `None` when the last stored interval already reaches the end (nothing to fetch).
-/// A day whose last hour is stored is complete and is not fetched again; a partially
-/// stored day is.
+/// A day whose last hour is stored counts as complete here; holes before the latest interval
+/// are found by the completeness check in `area_prices`.
 fn price_fetch_start(
     tz: &TimeZone,
     max_stored: Option<i64>,
@@ -685,12 +685,13 @@ async fn area_prices(
         requests: 0,
         waiting: false,
     };
-    // Days before the latest stored interval can have holes too (a day that failed while the next
-    // one was stored, intervals dropped by 1.x); yesterday and today are fetched again. Tomorrow
-    // is left to `price_fetch_start`, which knows whether it can have been auctioned yet.
+    // Days up to the latest stored interval can have holes too (a day that failed while the next
+    // one was stored, intervals dropped by 1.x, a first publication with only some of the day's
+    // intervals); yesterday, today and tomorrow are fetched again while they are not complete.
+    // `price_fetch_start` only looks at the latest interval, so a day-ahead publication with its
+    // last hour but not every interval before it would otherwise wait until the day has begun.
     let recent = add_days(today(&tz), -1).max(app.cfg.history_start);
-    let today_end = day_ahead_end(&tz, now_ms(), 1).timestamp().as_millisecond();
-    let gap = stored_incomplete_days(&app, name, &tz, recent, today_end)
+    let gap = stored_incomplete_days(&app, name, &tz, recent, end.timestamp().as_millisecond())
         .await?
         .first()
         .copied();
@@ -2561,6 +2562,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored.len(), 1);
+
+        // Complete now: not fetched again
+        run(&app, Job::Prices, false).await.unwrap();
+        assert_eq!(calls("SE1"), 2);
+    }
+
+    /// A first publication of tomorrow can have its last hour but not every interval before it
+    /// (seen for the Italian zones: one quarter of each hour). It is fetched again the same day,
+    /// not first when the day has begun.
+    #[tokio::test]
+    async fn prices_refetch_incomplete_tomorrow() {
+        let mock = Mock::default();
+        let app = test_app(mock.clone()).await;
+        let calls = |a: &str| mock.calls.lock().get(eic(a)).copied().unwrap_or(0);
+        let tz = stockholm();
+        let tomorrow = local_midnight(&tz, add_days(today(&tz), 1))
+            .timestamp()
+            .as_millisecond();
+        // Today stored, and of tomorrow every other hour and the last one
+        let all: Vec<(i64, String, f64)> = crate::entsoe::parse_prices(&price_doc())
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.start, p.interval, p.value))
+            .collect();
+        let last = all.last().unwrap().0;
+        let rows: Vec<(i64, String, f64)> = all
+            .iter()
+            .filter(|r| r.0 < tomorrow || r.0 == last || (r.0 - tomorrow) / HOUR_MS % 2 == 0)
+            .cloned()
+            .collect();
+        assert!(rows.len() < all.len());
+        let count = || {
+            app.db
+                .run(|c| Ok(queries::spot_rows(c, "SE1", 0, i64::MAX)?.len()))
+        };
+        app.db
+            .run(move |c| Ok(queries::upsert_spot(c, "sv", "SE1", &rows)?))
+            .await
+            .unwrap();
+
+        // The last hour of tomorrow is stored, but the day is not complete (one retry in the mock)
+        run(&app, Job::Prices, false).await.unwrap();
+        assert_eq!(calls("SE1"), 2);
+        assert_eq!(count().await.unwrap(), all.len());
 
         // Complete now: not fetched again
         run(&app, Job::Prices, false).await.unwrap();
