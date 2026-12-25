@@ -1742,12 +1742,30 @@ async fn local_transmission() {
                 revision: Some(2),
                 ..notice("T2", None, &[(d0, d0 + day, 9999.0)])
             },
+            // A transformer that has been at 1 200 MW for ten days and goes to nothing in two
+            notice(
+                "T10",
+                Some("Trafo 1"),
+                &[
+                    (d0 - 10 * day, d0 + 2 * day, 1200.0),
+                    (d0 + 2 * day, d0 + 4 * day, 0.0),
+                ],
+            ),
+            // A placeholder and no capacity
+            notice("T11", Some("Line 9"), &[(d0, d0 + day, 9_999_699.0)]),
         ];
         assert_eq!(
             queries::replace_transmission(&mut c, "NO2", "DE-LU", d0 - 2 * day, &export, 1)
                 .unwrap(),
-            7
+            9
         );
+        // The most that has flowed out of NO2 on this border in the last year, and before it
+        let flows = [
+            (d0 - 400 * day, "PT60M".to_string(), 2000.0),
+            (d0 - 100 * day, "PT60M".to_string(), 1600.0),
+            (d0 - 3 * day, "PT15M".to_string(), 900.0),
+        ];
+        queries::upsert_flows(&mut c, "NO2", "DE-LU", &flows).unwrap();
         // The other direction only has something later
         let import = [notice("T9", None, &[(d0 + 2 * day, d0 + 3 * day, 700.0)])];
         queries::replace_transmission(&mut c, "DE-LU", "NO2", d0 - 2 * day, &import, 1).unwrap();
@@ -1782,20 +1800,30 @@ async fn local_transmission() {
             &json!("DE-LU")
         )
     );
-    // The most any notice of the direction states, the one a month ago included
+    // The most any notice of the direction states, the one a month ago included and the
+    // placeholder not, and the most that has flowed
     assert_eq!(b["highest_stated_mw"], 1500.0);
+    assert_eq!(b["highest_flow_mw"], 1600.0);
+    assert_eq!(b["reference_mw"], 1600.0);
     let d = &b["day"];
     // T2 covers the whole day, T1 takes it to 0 for seven hours
     assert_eq!(d["available_mw"], json!({ "min": 0.0, "max": 1000.0 }));
     assert_eq!(d["hours"], len as f64);
     assert_eq!(d["hours_at_min"], 7.0);
-    assert_eq!(d["below_highest_mw"], 1500.0);
+    assert_eq!(d["below_reference_mw"], 1600.0);
+    // The day before T2 was the lowest, all day
+    assert_eq!(
+        d["prev_day"]["available_mw"],
+        json!({ "min": 1000.0, "max": 1000.0 })
+    );
+    assert_eq!(d["change_mw"], -1000.0);
     assert_eq!(
         d["scheduled"],
         json!({ "hours": len, "max_mw": 500.0, "hours_above_available": 7 })
     );
     let notices = d["notices"].as_array().unwrap();
-    assert_eq!(notices.len(), 2);
+    let ids: Vec<&str> = notices.iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["T1", "T2", "T10"]);
     let n = &notices[0];
     assert_eq!(n["id"], "T1");
     assert_eq!(n["type"], "planned");
@@ -1813,24 +1841,38 @@ async fn local_transmission() {
         notices[1]["available_mw_whole_notice"],
         json!({ "min": 1000.0, "max": 1000.0 })
     );
-    // The two weeks after: the days of Line 1 as one work, then the cable
+    // The two weeks after. First the transformer, which is already out and states less later
+    // on; T2 goes on too, but at the same level, so it is not listed
     let ahead = b["ahead"].as_array().unwrap();
-    assert_eq!(ahead.len(), 2, "{ahead:?}");
-    assert_eq!(ahead[0]["asset"], "Line 1");
-    assert_eq!(ahead[0]["notices"], 2);
-    assert_eq!(ahead[0]["start"], d0 + 5 * day);
-    assert_eq!(ahead[0]["end"], d0 + 6 * day + 10 * H);
+    assert_eq!(ahead.len(), 3, "{ahead:?}");
+    assert_eq!(ahead[0]["asset"], "Trafo 1");
+    assert_eq!(ahead[0]["ongoing"], true);
     assert_eq!(
         ahead[0]["available_mw"],
+        json!({ "min": 0.0, "max": 1200.0 })
+    );
+    assert_eq!(ahead[0]["lowest_from"], d0 + 2 * day);
+    // Then the days of Line 1 as one work, and the cable
+    assert_eq!(ahead[1]["asset"], "Line 1");
+    assert_eq!(ahead[1]["ongoing"], false);
+    assert_eq!(ahead[1]["notices"], 2);
+    assert_eq!(ahead[1]["start"], d0 + 5 * day);
+    assert_eq!(ahead[1]["end"], d0 + 6 * day + 10 * H);
+    assert_eq!(
+        ahead[1]["available_mw"],
         json!({ "min": 500.0, "max": 1444.0 })
     );
-    assert_eq!(ahead[1]["type"], "unplanned");
-    assert_eq!(ahead[1]["asset_type"], "DC link");
+    assert_eq!(ahead[1]["lowest_from"], d0 + 6 * day);
+    assert_eq!(ahead[2]["type"], "unplanned");
+    assert_eq!(ahead[2]["asset_type"], "DC link");
     // Into NO2 nothing is out tomorrow, but something is on its way
     let b = &borders[1];
     assert_eq!(b["direction"], "import");
     assert_eq!(b["from"], "DE-LU");
     assert!(b["day"].is_null());
+    // No flow has been measured in that direction, so the notice is all there is
+    assert!(b["highest_flow_mw"].is_null());
+    assert_eq!(b["reference_mw"], 700.0);
     assert_eq!(b["ahead"].as_array().unwrap().len(), 1);
     // The same border from the other side, where DE-LU imports from NO2
     let (_, v) = get_local("/api/v2/local/transmission?area=DE-LU").await;

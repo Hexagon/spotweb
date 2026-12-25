@@ -211,10 +211,15 @@ start to be in the 14 days after it (`ahead_days`), from what the grid operators
 **A notice states the capacity that stays available in one direction of a border, not what is lost**, and it does not
 say what the capacity normally is. Read it with care:
 
-- A notice with the same value all the time may state the full capacity: it then reduces nothing. `below_highest_mw`
-  is the only measure of a reduction, and it compares with the most any notice of the direction has stated in the last
-  90 days (`highest_stated_mw`), which is a hint and not an official capacity
+- A notice with the same value all the time may state the full capacity: it then reduces nothing.
+  `below_reference_mw` is the only measure of a reduction. It compares with `reference_mw`: the higher of the most any
+  notice of the direction has stated in the last 90 days (`highest_stated_mw`) and the highest flow measured in the
+  direction in the last 365 days (`highest_flow_mw`). Both are hints of what the direction can carry, not an official
+  capacity
+- A reduction that has lasted for months is not news. `change_mw` compares the day with the day before
 - `0` can be a value that has not been set yet, for a work far ahead. `scheduled` tells when the market disagrees
+- Some notices state a placeholder (such as 9 999 699 MW) and no capacity. Those values are left out, so such a notice
+  says nothing for the hours they cover
 - `asset` is often missing, and can be a line inside a country that limits the border, not the cable itself. Do not
   write that a named cable is out unless the name says so
 - A work is often one notice per day, and the two directions of a border are reported separately
@@ -222,11 +227,13 @@ say what the capacity normally is. Read it with care:
 Per zone, `borders` has an entry per neighbour and direction with something to tell (`neighbour`, `direction`:
 `export` out of the zone or `import` into it, `from`, `to`), empty when nothing is reported:
 
-- `highest_stated_mw`: see above
+- `highest_stated_mw`, `highest_flow_mw` (`null` when no flow is stored for the direction) and `reference_mw`: see above
 - `day`, `null` when no notice covers the day:
   - `available_mw`: `min` and `max` of the lowest capacity any notice states at each time of the day
   - `hours` a notice covers and `hours_at_min`
-  - `below_highest_mw`: `highest_stated_mw` minus `available_mw.min`
+  - `below_reference_mw`: `reference_mw` minus `available_mw.min`
+  - `prev_day`: `available_mw` and `hours` of the day before, `null` when no notice covered it, and `change_mw`:
+    `available_mw.min` minus that of the day before
   - `scheduled`, `null` until the day-ahead schedule (A09) has been fetched (after 13:10): `hours` with both a notice
     and a schedule, `max_mw` scheduled in them and `hours_above_available`, the hours when more is scheduled than the
     notices say is available. When that is not 0 the notices do not limit the border the way they read: do not build a
@@ -234,8 +241,10 @@ Per zone, `borders` has an entry per neighbour and direction with something to t
   - `notices`, the one that states the least first: `id`, `revision`, `published`, `type` (`planned` or `unplanned`),
     `asset`, `asset_type` (`AC line`, `DC link`, `Substation`, `Transformer`), `location`, `start`, `end`,
     `available_mw` (`min`, `max`) and `hours` in the day, `available_mw_whole_notice`, `reason_code` and `reason`
-- `ahead`: works that start after the day, earliest first, the notices of the same asset joined: `asset`,
-  `asset_type`, `type`, `start`, `end`, `notices` (how many) and `available_mw` (`min`, `max`)
+- `ahead`: what comes in the 14 days after the day, earliest first, the notices of the same asset joined: works that
+  start then, and works that go on from the day but state less later on (`ongoing: true`). Each has `asset`,
+  `asset_type`, `type`, `start`, `end`, `notices` (how many), `available_mw` (`min`, `max` in those 14 days) and
+  `lowest_from`, when the lowest value first applies
 
 #### `GET /api/v2/local/weather[?day=YYYY-MM-DD][&area=SE3|country=sv]`
 

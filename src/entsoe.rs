@@ -539,6 +539,8 @@ pub fn parse_transmission_unavailability(xml_doc: &str) -> anyhow::Result<Vec<No
         for period in ts.children("Available_Period") {
             period_blocks(period, "quantity", &mut availability);
         }
+        // Some notices state a placeholder (9 999 699 MW) and no capacity
+        availability.retain(|b: &Block| crate::transmission::plausible(b.2));
         availability.sort_by_key(|b: &Block| b.0);
         let start = outage_time(
             ts.text_of("start_DateAndOrTime.date"),
@@ -1358,6 +1360,15 @@ mod tests {
             <Point><position>1</position><quantity>5</quantity></Point></Available_Period>";
         let n = parse_transmission_unavailability(&transmission_doc("", "", odd)).unwrap();
         assert!(n[0].availability.is_empty());
+        // A placeholder is not a capacity: the hours it covers state nothing
+        let placeholder = "<Available_Period><timeInterval><start>2027-01-19T06:00Z</start><end>2027-01-19T16:00Z</end></timeInterval>
+            <resolution>PT1M</resolution><Point><position>1</position><quantity>9999699</quantity></Point>
+            <Point><position>541</position><quantity>365</quantity></Point></Available_Period>";
+        let n = parse_transmission_unavailability(&transmission_doc("", "", placeholder)).unwrap();
+        assert_eq!(
+            n[0].availability,
+            vec![(start + 9 * H, start + 10 * H, 365.0)]
+        );
         let no_data = "<Acknowledgement_MarketDocument><Reason><code>999</code><text>No matching data found</text></Reason></Acknowledgement_MarketDocument>";
         assert!(parse_transmission_unavailability(no_data)
             .unwrap()

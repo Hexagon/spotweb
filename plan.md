@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 24 dec 2026 (2.17.0). Bygget, clippy och de 197 testerna är gröna. Den här versionen bygger på
+Uppdaterad 25 dec 2026 (2.17.1). Bygget, clippy och de 198 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -62,12 +62,13 @@ Inget kvar just nu (punkt 54 är klar i 2.15.0, se Klart).
   (ingen 403, alltså att `User-Agent` godtas), att `/api/v2/local/weather` har hela dygn för imorgon i alla områden,
   och hur långt fram timvärdena räcker innan stegen blir sex timmar. Testerna bygger på en handskriven fixtur i
   MET:s dokumenterade format, inte på ett riktigt svar.
-- **Avbrott i överföringsnätet (från 2.17.0):** kontrollera efter första körningen av `transmission` (06:15) hur
-  lång tid den tar (150 anrop à 15–40 s, gräns 3 600 s) och hur många riktningar som misslyckas, att
-  `/api/v2/local/transmission` visar rimliga värden för t.ex. NO2–DE-LU och SE4–DE-LU, och om `scheduled` avslöjar
-  notiser som inte stämmer (SE4→DE-LU stod på 0 MW hela januari när formatet undersöktes). Inget oplanerat avbrott
-  (A54) fanns då, så den grenen är oprövad mot riktiga svar. Fixturen `a78-no2-de-lu.zip` är handbyggd: hämta en
-  riktig med `scripts/fetch-entsoe-fixtures.sh --only a78`.
+- **Avbrott i överföringsnätet (från 2.17.0):** första körningen 25 dec tog 13 minuter för 150 riktningar utan fel
+  (130 notiser, 40 makulerade), och oplanerade avbrott (A54) finns nu i riktiga svar (Skagerrak 1, Viking Link).
+  Kontrollen visade tre brister som rättades i 2.17.1: platshållarvärden (9 999 699 MW), inget normalvärde att
+  jämföra med när ett stopp varat länge (SE4–PL 0 MW), och kommande nollor i en pågående notis. Kvar att bevaka:
+  på tre gränser låg den planerade handeln över notisernas värde (DK1→NO2, NL→NO2, FI→SE3), så notiserna anger inte
+  alltid gränsens hela kapacitet. Fixturen `a78-no2-de-lu.zip` är handbyggd: hämta en riktig med
+  `scripts/fetch-entsoe-fixtures.sh --only a78`.
 - **Backup:** kontrollera att den nattliga backupen och kopian till en annan maskin körs (syns inte i statusen).
 - Bekräftat 28 nov: alla jobb körs och lyckas, och prisjobbet hoppar över kompletta områden (38 av 39 vid 22:00).
 
@@ -200,6 +201,13 @@ som är ur drift ett dygn och de 14 dagarna efter, med kapaciteten som enligt no
 kvarvarande kapacitet, inte bortfall eller normalvärde, så svaret jämför med det högsta någon notis angett på 90
 dagar och med den planerade handeln (A09): planerar marknaden mer än notisen säger finns, ska notisen inte bli en
 nyhet. Fixturskriptet fick samtidigt en rättning (`-42 days` efter ett klockslag tolkas som tidszon av nyare `date`).
+
+**2.17.1 – rättningar av avbrotten i överföringsnätet:** efter kontroll mot riktig data i produktion.
+Platshållarvärden (över 100 000 MW, t.ex. 9 999 699) räknas inte som kapacitet, varken när notiser tolkas eller när
+redan lagrade läses. `/api/v2/local/transmission` jämför nu med `reference_mw`, det högsta av vad notiserna angett på
+90 dagar och det högsta uppmätta flödet i riktningen på 365 dagar (`below_reference_mw` ersätter
+`below_highest_mw`), visar dagen före och förändringen mot den (`prev_day`, `change_mw`), och tar i `ahead` med
+pågående arbeten som anger lägre värden längre fram (`ongoing`, `lowest_from`).
 
 **2.17.0 – året för skribenten (#135):** ny `/api/v2/local/year` med årets snitt per område hittills, mot
 förra året (hela året och samma dagar), högsta/lägsta år sedan, billigaste och dyraste dag och månad, månadernas
