@@ -99,7 +99,8 @@ Runs only fetch what can have changed:
 
 - `prices` skips areas whose prices are stored up to the end of tomorrow, and does not ask for tomorrow before the
   earliest day-ahead auction (11:00 CET), so the hourly runs before noon make no requests once today is complete.
-  An area with a hole in yesterday or today is fetched again from that day, even when later prices are stored.
+  An area with a hole in yesterday, today or (once it is published) tomorrow is fetched again from that day, even
+  when later prices are stored.
 - `load`, `production` and `flows` fetch from six hours before the latest stored interval instead of all of yesterday
   and today. Once a day, at 06 local time, the whole two days are fetched again to pick up late values and revisions.
   For `flows` that is the 06 and 07 runs, one for each half of the borders. `spotweb run-job flows` fetches every
