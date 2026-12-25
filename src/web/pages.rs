@@ -16,6 +16,7 @@ use crate::countries::{
     lang_tag, Area, Country, COUNTRIES, LANGUAGES,
 };
 use crate::db::queries::{GenerationRow, LoadRow, OutageRow};
+use crate::i18n::I18n;
 use crate::price::{process_price, PriceProps};
 use crate::timeutil::{add_days, day_range, interval_ms, now_ms, today, HOUR_MS};
 
@@ -217,6 +218,16 @@ pub(super) fn ld_graph(ctx: &mut Map<String, Value>) -> &mut Vec<Value> {
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .expect("array")
+}
+
+/// The site as a schema.org Organization: author of news, creator of datasets
+pub(super) fn site_org(i18n: &I18n, lang: &str, site: &str) -> Value {
+    json!({
+        "@type": "Organization",
+        "name": i18n.t(lang, "page.title"),
+        "url": format!("{site}/"),
+        "logo": format!("{site}/icon-512x512.png"),
+    })
 }
 
 /// Replace the meta description once the page data is known
@@ -922,6 +933,7 @@ pub async fn area(
         })
         .collect();
     let cname = i18n.t(&lang, &format!("countries.{}", c.id));
+    let org = site_org(i18n, &lang, &site);
     let dataset = json!({
         "@type": "Dataset",
         "@id": format!("{url}#dataset"),
@@ -930,6 +942,8 @@ pub async fn area(
         "url": url,
         "inLanguage": lang_tag(&lang),
         "isAccessibleForFree": true,
+        "creator": org,
+        "publisher": org,
         "creditText": "ENTSO-E Transparency Platform",
         "isBasedOn": "https://transparency.entsoe.eu/",
         "license": "https://creativecommons.org/licenses/by/4.0/",
