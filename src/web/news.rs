@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::pages::{
-    base, finish, internal, ld_graph, not_found_page, public_base, render, set_modified, Head,
-    Kind, PageResult,
+    base, finish, internal, ld_graph, not_found_page, public_base, render, set_modified, site_org,
+    Head, Kind, PageResult,
 };
 use super::{data, detect_lang, query_lang, KeepSiteLang, WebState};
 use crate::countries::{country as find_country, find_area, lang_tag, COUNTRIES, LANGUAGES};
@@ -418,7 +418,7 @@ async fn article(st: &WebState, id: &str, uri: &Uri, headers: &HeaderMap) -> Pag
         about.push(json!({ "@type": "Place", "name": format!("{} - {}", a.name, a.long), "url": format!("{site}/{}/{}", cty.id, a.name) }));
     }
     crumbs.push(json!({ "@type": "ListItem", "position": crumbs.len() + 1, "name": title }));
-    let org = json!({ "@type": "Organization", "name": i18n.t(&lang, "page.title"), "url": format!("{site}/"), "logo": format!("{site}/icon-512x512.png") });
+    let org = site_org(i18n, &lang, &site);
     let article = json!({
         "@type": "NewsArticle",
         "@id": format!("{url}#article"),

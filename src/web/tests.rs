@@ -1111,6 +1111,12 @@ async fn search_engine_metadata() {
     assert_eq!(graph[1]["url"], "https://example.test/sv/SE1");
     assert_eq!(graph[1]["inLanguage"], "sv");
     let ds = graph.iter().find(|n| n["@type"] == "Dataset").unwrap();
+    // Google Search Console warns about datasets without a creator
+    for role in ["creator", "publisher"] {
+        assert_eq!(ds[role]["@type"], "Organization");
+        assert_eq!(ds[role]["url"], "https://example.test/");
+        assert!(!ds[role]["name"].as_str().unwrap().is_empty());
+    }
     let today = &ds["variableMeasured"][0];
     assert_eq!(today["unitText"], "SEK/kWh");
     assert!(today["value"].is_number());
