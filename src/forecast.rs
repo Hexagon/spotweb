@@ -98,7 +98,7 @@ fn per_kind(
         out.insert(
             kind,
             sum.into_iter()
-                .map(|(s, c)| (c > 0).then(|| s / c as f64))
+                .map(|(s, c)| (c > 0).then_some(s / c as f64))
                 .collect(),
         );
     }
@@ -144,7 +144,7 @@ pub fn hours(rows: &[(String, i64, i64, f64)], from: i64, to: i64) -> Vec<Hour> 
 
 fn avg(v: impl Iterator<Item = f64>) -> Option<f64> {
     let (s, n) = v.fold((0.0, 0usize), |(s, n), x| (s + x, n + 1));
-    (n > 0).then(|| s / n as f64)
+    (n > 0).then_some(s / n as f64)
 }
 
 fn correlation(pairs: &[(f64, f64)]) -> Option<f64> {

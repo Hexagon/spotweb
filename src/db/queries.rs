@@ -1754,6 +1754,16 @@ pub fn transmission_notices(
     )?;
     let rows = st.query_map(params![from, to], |r| {
         let availability: String = r.get(14)?;
+        // Notices stored by 2.17.0 can hold placeholder values
+        let mut availability: Vec<crate::transmission::Block> = serde_json::from_str(&availability)
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    14,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+        availability.retain(|b| crate::transmission::plausible(b.2));
         Ok((
             r.get(0)?,
             r.get(1)?,
@@ -1772,16 +1782,20 @@ pub fn transmission_notices(
                 reason_code: r.get(12)?,
                 reason_text: r.get(13)?,
                 domains: None,
-                availability: serde_json::from_str(&availability).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        14,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?,
+                availability,
             },
         ))
     })?;
+    rows.collect()
+}
+
+/// The highest measured flow (MW) per direction since `since`: `(from area, to area, MW)`
+pub fn highest_flows(c: &Connection, since: i64) -> rusqlite::Result<Vec<(String, String, f64)>> {
+    let mut st = c.prepare_cached(
+        "SELECT from_area, to_area, MAX(value) FROM flow WHERE period >= ?1
+         GROUP BY from_area, to_area",
+    )?;
+    let rows = st.query_map(params![since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     rows.collect()
 }
 

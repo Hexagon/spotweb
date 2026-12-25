@@ -7,6 +7,9 @@
 //! help to read it. [`highest`] is the most any notice of the direction has stated, and
 //! [`day`] compares the notices with what the market has scheduled over the border: a notice
 //! that states less than the scheduled exchange does not bind as it is written.
+//!
+//! Some notices state a placeholder such as 9 999 699 MW. Values that are not [`plausible`]
+//! are left out where the notices are read.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +18,14 @@ use serde::Serialize;
 use crate::timeutil::HOUR_MS;
 
 pub const SOURCE: &str = "ENTSO-e, unavailability of transmission infrastructure (A78)";
+
+/// No direction of a border carries anywhere near this much (MW)
+pub const MAX_PLAUSIBLE_MW: f64 = 100_000.0;
+
+/// Whether a stated capacity can be a capacity: not negative, and not a placeholder
+pub fn plausible(mw: f64) -> bool {
+    (0.0..=MAX_PLAUSIBLE_MW).contains(&mw)
+}
 
 /// A stretch of time with the same available capacity: `(start, end, MW)`, times in ms
 pub type Block = (i64, i64, f64);
@@ -216,17 +227,20 @@ pub struct Work<'a> {
     pub start: i64,
     pub end: i64,
     pub notices: usize,
+    /// Lowest and highest stated in the range the works were asked for
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// When the lowest value first applies in that range
+    pub lowest_from: Option<i64>,
 }
 
-/// Group notices by asset and kind, earliest first. A notice without an asset name is a work
-/// of its own.
-pub fn works<'a>(notices: &[&'a Notice]) -> Vec<Work<'a>> {
+/// Group notices by asset and kind, earliest first, with what they state in `[from, to)`. A
+/// notice without an asset name is a work of its own.
+pub fn works<'a>(notices: &[&'a Notice], from: i64, to: i64) -> Vec<Work<'a>> {
     let mut named: BTreeMap<(&str, Option<&str>, Option<&str>), Work<'a>> = BTreeMap::new();
     let mut out = vec![];
     for &n in notices {
-        let s = n.stated_overall();
+        let s = n.stated(from, to);
         let work = Work {
             first: n,
             start: n.start,
@@ -234,6 +248,7 @@ pub fn works<'a>(notices: &[&'a Notice]) -> Vec<Work<'a>> {
             notices: 1,
             min: s.map(|s| s.min),
             max: s.map(|s| s.max),
+            lowest_from: s.and_then(|s| n.blocks(from, to).find(|b| b.2 == s.min).map(|b| b.0)),
         };
         let Some(asset) = n.asset.as_deref() else {
             out.push(work);
@@ -248,6 +263,13 @@ pub fn works<'a>(notices: &[&'a Notice]) -> Vec<Work<'a>> {
                 w.start = w.start.min(n.start);
                 w.end = w.end.max(n.end);
                 w.notices += 1;
+                // The earliest time the lowest value of them all applies
+                w.lowest_from = match (w.min, work.min) {
+                    (Some(a), Some(b)) if b < a => work.lowest_from,
+                    (Some(a), Some(b)) if b == a => w.lowest_from.min(work.lowest_from),
+                    (None, _) => work.lowest_from,
+                    _ => w.lowest_from,
+                };
                 w.min = [w.min, work.min].into_iter().flatten().reduce(f64::min);
                 w.max = [w.max, work.max].into_iter().flatten().reduce(f64::max);
             }
@@ -398,7 +420,7 @@ mod tests {
         // An unplanned outage of the same line is another work
         let mut u = notice("u", Some("Line 1"), &[(5 * d, 6 * d, 0.0)]);
         u.business_type = Some("A54".into());
-        let w = works(&[&a2, &x, &u, &a1, &y, &b]);
+        let w = works(&[&a2, &x, &u, &a1, &y, &b], 0, 10 * d);
         let ids: Vec<(&str, usize)> = w
             .iter()
             .map(|w| (w.first.mrid.as_str(), w.notices))
@@ -406,6 +428,20 @@ mod tests {
         assert_eq!(ids, [("b", 1), ("a1", 2), ("x", 1), ("y", 1), ("u", 1)]);
         assert_eq!((w[1].start, w[1].end), (d + 6 * H, 2 * d + 16 * H));
         assert_eq!((w[1].min, w[1].max), (Some(0.0), Some(1444.0)));
+        // The line is at its lowest from the second day
+        assert_eq!(w[1].lowest_from, Some(2 * d + 6 * H));
+        assert_eq!(w[0].lowest_from, Some(6 * H));
+        // Only what is stated in the range counts, the times of the work are its own
+        let w = works(&[&a1, &a2], 0, 2 * d);
+        assert_eq!((w[0].min, w[0].max), (Some(1444.0), Some(1444.0)));
+        assert_eq!((w[0].notices, w[0].end), (2, 2 * d + 16 * H));
+        assert_eq!(w[0].lowest_from, Some(d + 6 * H));
+    }
+
+    #[test]
+    fn placeholders_are_not_plausible() {
+        assert!(plausible(0.0) && plausible(7300.0));
+        assert!(!plausible(9_999_699.0) && !plausible(-1.0) && !plausible(f64::NAN));
     }
 
     #[test]
