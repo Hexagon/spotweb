@@ -1,7 +1,10 @@
 version: 2
+# Updates are collected in dev and reach main with the next release. Dependabot reads this file from main,
+# and security updates always target main.
 updates:
   - package-ecosystem: cargo
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -11,6 +14,7 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     groups:
