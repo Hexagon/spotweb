@@ -14,7 +14,7 @@ jiff = { version = "1.0", features = ["tzdb-bundle-always"] }
 clap = { version = "4", features = ["derive", "env"] }
 minijinja = { version = "2", features = ["loader", "json"] }
 parking_lot = "0.13"
-quick-xml = "0.42"
+quick-xml = "0.43"
 r2d2 = "0.8"
 r2d2_sqlite = "0.38"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
