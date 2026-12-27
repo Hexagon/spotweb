@@ -1,6 +1,6 @@
 # Förbättringsplan för spotweb 2
 
-Uppdaterad 25 dec 2026 (2.17.2). Bygget, clippy och de 199 testerna är gröna. Den här versionen bygger på
+Uppdaterad 27 dec 2026 (2.18.0). Bygget, clippy och de 200 testerna är gröna. Den här versionen bygger på
 genomgångar av koden och på `/api/v2/status` och det publika API:et på spot.56k.guru den 17 dec.
 
 P0 är fel som påverkar data, P1 bör göras snart, P2 är nästa större steg och P3 görs när det finns tid. Varje punkt
@@ -202,7 +202,7 @@ kvarvarande kapacitet, inte bortfall eller normalvärde, så svaret jämför med
 dagar och med den planerade handeln (A09): planerar marknaden mer än notisen säger finns, ska notisen inte bli en
 nyhet. Fixturskriptet fick samtidigt en rättning (`-42 days` efter ett klockslag tolkas som tidszon av nyare `date`).
 
-**Ej släppt – nyheter på startsidan:** rutan visade bara nyheter utan land så snart det fanns fyra sådana, hur gamla
+**2.18.0 – nyheter på startsidan:** rutan visade bara nyheter utan land så snart det fanns fyra sådana, hur gamla
 de än var, så svenska besökare såg bara äldre nyheter på engelska. Nu blandas nyheter om Europa, om landet för valt
 elområde och på besökarens språk (se `docs/news.md`). Byts elområdet till ett annat land hämtas rutan om via
 `/news/latest`.
