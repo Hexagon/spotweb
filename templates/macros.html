@@ -257,7 +257,7 @@
 
 {# Latest news of a page (`news` from `web::news::latest`) #}
 {% macro news_card(news, feed, title) %}
-<section class="card news-card">
+<section class="card news-card"{% if news.country is defined %} data-news-country="{{ news.country }}"{% endif %}>
   <header class="card-head">
     <h2>{{ title }}</h2>
     <a class="news-feed small" href="{{ feed|attr }}" type="application/atom+xml" title="{{ t('pages.news.feed') }}">{{ t("pages.news.feed_short") }}</a>
@@ -279,6 +279,10 @@
   {%- else %}
   <p class="pad muted">{{ t("pages.news.empty") }}</p>
   {%- endif %}
+  {%- if news.country_link %}
+  <div class="card-foot news-foot"><a href="{{ news.country_link.url|attr }}">{{ news.country_link.title }} &rsaquo;</a> <a href="{{ news.more|attr }}">{{ t("pages.news.all") }} &rsaquo;</a></div>
+  {%- else %}
   <a class="card-foot" href="{{ news.more|attr }}">{{ t("pages.news.all") }} &rsaquo;</a>
+  {%- endif %}
 </section>
 {% endmacro %}

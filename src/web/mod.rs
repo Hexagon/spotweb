@@ -507,6 +507,7 @@ pub fn router(app: App) -> Router {
         .route("/news", get(news::index))
         .route("/news/", get(news::index))
         .route("/news/feed.xml", get(news::feed))
+        .route("/news/latest", get(news::latest_box))
         .route("/news/{key}", get(news::key))
         .route("/api/v2/news", get(news::api_list))
         .route("/api/v2/spot", get(api::spot))

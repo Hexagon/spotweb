@@ -741,7 +741,12 @@ pub async fn index(State(st): State<WebState>, uri: Uri, headers: HeaderMap) -> 
     boot.insert("plan".into(), json!(&*plan));
     boot.insert("neighbours".into(), Value::Object(neighbours));
     boot.insert("default_area".into(), json!(default_map_area(&lang)));
-    super::news::latest(&st, &lang, super::news::Scope::Europe, 4, &mut ctx).await?;
+    // English does not point to a country, so its default zone does not pick any news
+    let news_country = match lang.as_str() {
+        "en" => None,
+        l => crate::countries::find_area(default_map_area(l)).map(|(c, _)| c),
+    };
+    super::news::start(&st, &lang, news_country, &mut ctx).await?;
     render(&st, "index.html", finish(ctx, boot))
 }
 
@@ -1086,7 +1091,7 @@ pub async fn robots(State(st): State<WebState>, headers: HeaderMap) -> Response 
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         format!(
-            "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /healthz\n\n\
+            "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /healthz\nDisallow: /news/latest\n\n\
              # Site and API summary for language models: {base}/llms.txt\n\
              Sitemap: {base}/sitemap.xml\n"
         ),
