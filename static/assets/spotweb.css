@@ -564,6 +564,7 @@ body.currency-eur .hide-eur { display: none; }
 .news-entry:last-child { border-bottom: 0; }
 .news-important > a, .news-item.news-important h2 a { font-weight: 600; }
 .news-feed { margin-left: auto; }
+.news-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .news-filter { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0 16px; }
 .news-filter a.active { font-weight: 600; text-decoration: underline; }
 .news-langs { display: inline-flex !important; margin: 0 0 16px; text-decoration: none; }

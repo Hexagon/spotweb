@@ -914,6 +914,7 @@ series:
       if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
       $("#zone-select").value = name;
       mapRender();
+      startNews(name);
     };
     map.select = select;
     $$(".zone", svg).forEach((p) => {
@@ -1140,13 +1141,29 @@ series:
     setView(linkView || store.get("sw_map_view") || (NORDIC.includes(lang) ? "nordic" : "europe"), false, !!linkView);
 
     const fromHash = decodeURIComponent(location.hash.slice(1)).toUpperCase();
-    const initial = [fromHash, store.get("sw_map_area"), app.dataset.defaultArea].find((n) => n && boot.zones[n]);
-    map.selected = initial || Object.keys(boot.zones)[0];
+    const picked = [fromHash, store.get("sw_map_area")].find((n) => n && boot.zones[n]);
+    map.selected = picked || (boot.zones[app.dataset.defaultArea] ? app.dataset.defaultArea : Object.keys(boot.zones)[0]);
+    if (picked) startNews(picked);
     $("#zone-select").value = map.selected;
     window.addEventListener("hashchange", () => { const n = decodeURIComponent(location.hash.slice(1)).toUpperCase(); if (boot.zones[n]) select(n, false); });
     mapTimeSetup(app);
     map.ready = true;
     return true;
+  };
+
+  // The page comes with the news of the language's default country; a zone in another country
+  // gets the box for that country. On errors the box is left as it is.
+  const startNews = async (name) => {
+    const country = boot.zones[name].country;
+    const shown = () => $("[data-news-country]");
+    if (!shown() || shown().dataset.newsCountry === country) return;
+    try {
+      const res = await fetch(`/news/latest?area=${encodeURIComponent(name)}&lang=${encodeURIComponent(lang)}`);
+      if (!res.ok) return;
+      const box = $("[data-news-country]", new DOMParser().parseFromString(await res.text(), "text/html"));
+      // Another country may have been picked while waiting
+      if (box && boot.zones[map.selected].country === country) shown().replaceWith(document.adoptNode(box));
+    } catch (_e) { /* offline */ }
   };
 
   // ------------------------------------------------------------ time slider

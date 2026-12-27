@@ -202,6 +202,11 @@ kvarvarande kapacitet, inte bortfall eller normalvärde, så svaret jämför med
 dagar och med den planerade handeln (A09): planerar marknaden mer än notisen säger finns, ska notisen inte bli en
 nyhet. Fixturskriptet fick samtidigt en rättning (`-42 days` efter ett klockslag tolkas som tidszon av nyare `date`).
 
+**Ej släppt – nyheter på startsidan:** rutan visade bara nyheter utan land så snart det fanns fyra sådana, hur gamla
+de än var, så svenska besökare såg bara äldre nyheter på engelska. Nu blandas nyheter om Europa, om landet för valt
+elområde och på besökarens språk (se `docs/news.md`). Byts elområdet till ett annat land hämtas rutan om via
+`/news/latest`.
+
 **2.17.2 – morgondagens priser hämtas om tills dygnet är helt:** prisjobbet avgjorde om morgondagen var klar bara
 på den senast lagrade raden. De italienska zonerna fick 22–25 dec först var fjärde kvart (24 av 96, den sista
 klockan 23:00), så jobbet frågade inte igen förrän dygnet hade börjat och luckkontrollen för i dag tog vid. Under
