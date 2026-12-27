@@ -1863,6 +1863,8 @@ pub fn upsert_news(c: &mut Connection, rows: &[NewsRow]) -> rusqlite::Result<usi
 pub struct NewsFilter {
     pub area: Option<String>,
     pub country: Option<String>,
+    /// Only items written in this language
+    pub lang: Option<&'static str>,
     pub day: Option<String>,
     pub min_importance: i64,
     /// Only items published before this time (ms), for paging
@@ -1904,6 +1906,13 @@ pub fn news_list(c: &Connection, f: &NewsFilter) -> rusqlite::Result<Vec<NewsRow
     }
     if let Some(b) = f.before {
         add("published <", b.into());
+    }
+    if let Some(l) = f.lang {
+        args.push(format!("$.texts.{l}").into());
+        sql.push_str(&format!(
+            " AND json_type(data, ?{}) IS NOT NULL",
+            args.len()
+        ));
     }
     sql.push_str(&format!(
         " ORDER BY published DESC, importance DESC, id LIMIT {}",

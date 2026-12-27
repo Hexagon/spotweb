@@ -2324,6 +2324,107 @@ async fn pushed_news_shown() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+/// The start page box mixes news about Europe, about the country of the zone and in the
+/// visitor's language
+#[tokio::test]
+async fn start_page_news_mix() {
+    let app = test_app();
+    let now = crate::timeutil::now_ms();
+    let push = |slug: String, place: &str, langs: &[&str], days_ago: i64| {
+        let texts: serde_json::Map<String, Value> = langs
+            .iter()
+            .map(|l| {
+                let t = json!({ "title": format!("{slug} {l}"), "paragraphs": ["Text."] });
+                (l.to_string(), t)
+            })
+            .collect();
+        let mut item = json!({
+            "slug": slug, "texts": texts, "published": now - days_ago * 24 * 3_600_000,
+        });
+        if !place.is_empty() {
+            item["area"] = json!(place);
+        }
+        let app = app.clone();
+        async move {
+            let (s, body) = send(
+                super::news_router(app),
+                "POST",
+                "/api/v2/news",
+                Some("test-token-0123456789"),
+                &item.to_string(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{body}");
+        }
+    };
+    for n in 1..=6 {
+        push(format!("europe{n}"), "", &["en"], 10 + n).await;
+    }
+    for n in 1..=3 {
+        push(format!("sweden{n}"), "SE3", &["sv", "en"], 3 + n).await;
+    }
+    push("poland".into(), "PL", &["pl"], 1).await;
+    push("germany".into(), "DE-LU", &["de"], 20).await;
+
+    let titles = |body: &str| -> Vec<String> {
+        body.split(r#"<li class="news-entry"#)
+            .skip(1)
+            .map(|e| {
+                let a = &e[e.find("<a ").unwrap()..e.find("</a>").unwrap()];
+                a[a.find('>').unwrap() + 1..].to_string()
+            })
+            .collect()
+    };
+    // Swedish: the zone's country first in line, then Europe in English; no Polish
+    let (_, body, _) = get(&app, "/?lang=sv").await;
+    assert_eq!(
+        titles(&body),
+        [
+            "sweden1 sv",
+            "sweden2 sv",
+            "sweden3 sv",
+            "europe1 en",
+            "europe2 en",
+            "europe3 en"
+        ]
+    );
+    assert!(body.contains(r#"data-news-country="sv""#));
+    assert!(body.contains(r#"href="/news/sv""#), "links the country");
+    assert!(body.contains(r#"href="/news?all_langs=1""#));
+
+    // Zone in another country: its news in its own language, and still news in Swedish
+    let (s, body, h) = get(&app, "/news/latest?area=PL&lang=sv").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(titles(&body)[0], "poland pl");
+    assert!(titles(&body).contains(&"sweden1 sv".to_string()));
+    assert!(titles(&body).contains(&"europe1 en".to_string()));
+    assert!(body.contains(r#"data-news-country="pl""#));
+    assert!(body.contains(r#"href="/news/pl?all_langs=1""#));
+    assert!(h.get("set-cookie").is_none(), "site language kept");
+    assert_eq!(h["x-robots-tag"], "noindex");
+    // Older than all the others, but the picked country keeps its place
+    let (_, body, _) = get(&app, "/news/latest?area=DE-LU&lang=sv").await;
+    assert_eq!(titles(&body).len(), 6);
+    assert_eq!(titles(&body)[5], "germany de");
+
+    // English does not point to a country
+    let (_, body, _) = get(&app, "/?lang=en").await;
+    assert!(body.contains(r#"data-news-country="""#));
+    assert!(titles(&body).contains(&"sweden1 en".to_string()));
+    assert!(!body.contains("poland pl"));
+
+    let (s, _, _) = get(&app, "/news/latest?area=XX").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = get(&app, "/news/latest").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Without recent news about the country or in the language, old news gets no kept place
+    push("finland".into(), "FI", &["fi"], 60).await;
+    let (_, body, _) = get(&app, "/?lang=fi").await;
+    assert_eq!(titles(&body).len(), 6);
+    assert!(!body.contains("finland fi"));
+}
+
 #[tokio::test]
 async fn news_push_is_local_only() {
     let app = test_app();

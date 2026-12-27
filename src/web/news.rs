@@ -17,10 +17,12 @@ use super::pages::{
     Head, Kind, PageResult,
 };
 use super::{data, detect_lang, query_lang, KeepSiteLang, WebState};
-use crate::countries::{country as find_country, find_area, lang_tag, COUNTRIES, LANGUAGES};
+use crate::countries::{
+    country as find_country, find_area, lang_tag, Country, COUNTRIES, LANGUAGES,
+};
 use crate::db::queries::{NewsFilter, NewsRow};
 use crate::news;
-use crate::timeutil::{local_date, market_tz, now_ms, ts};
+use crate::timeutil::{local_date, market_tz, now_ms, ts, HOUR_MS};
 
 /// Items on a list page and in a feed
 const PAGE_SIZE: usize = 40;
@@ -97,7 +99,7 @@ fn feed_path(scope: Scope) -> String {
     }
 }
 
-/// The latest items for the news box of the start, country and zone pages, and the feed of
+/// The latest items for the news box of the country and zone pages, and the feed of
 /// the page in `<head>`
 pub(super) async fn latest(
     st: &WebState,
@@ -110,33 +112,7 @@ pub(super) async fn latest(
         .await
         .map_err(internal)?;
     // Items not written in the visitor's language are shown in English when they have it
-    let fb = news::Fallback::English;
-    let mut list = cards(st, lang, &items, fb);
-    if let Scope::Europe = scope {
-        if list.len() < limit {
-            // Fill up with the latest country and zone news, so the start page is not empty
-            // when there is little global news. Items in neither the visitor's language nor
-            // English are skipped, so ask for more than needed.
-            let all = NewsFilter {
-                limit: limit * 5,
-                ..Default::default()
-            };
-            let local = data::news(&st.app, all).await.map_err(internal)?;
-            let mut rows: Vec<&NewsRow> = items.iter().collect();
-            let mut extra = 0;
-            for i in local.iter().filter(|i| !i.country.is_empty()) {
-                if list.len() + extra >= limit {
-                    break;
-                }
-                if news::text_lang(i, lang, fb).is_some() {
-                    rows.push(i);
-                    extra += 1;
-                }
-            }
-            rows.sort_by(|a, b| b.published.cmp(&a.published).then(a.id.cmp(&b.id)));
-            list = rows.iter().filter_map(|i| card(st, lang, i, fb)).collect();
-        }
-    }
+    let list = cards(st, lang, &items, news::Fallback::English);
     let mut more = match scope {
         Scope::Europe => "/news".to_string(),
         Scope::Country(c) => format!("/news/{c}"),
@@ -154,11 +130,148 @@ pub(super) async fn latest(
         json!({
             "items": list,
             "more": more,
-            "show_country": matches!(scope, Scope::Europe),
+            "show_country": false,
         }),
     );
     ctx.insert("feed".into(), json!(feed_url(scope, lang)));
     Ok(())
+}
+
+/// Items in the news box of the start page
+const START_ITEMS: usize = 6;
+/// Places in it kept for each group when the group has news from the last [`START_FRESH_MS`]:
+/// the country of the zone, the visitor's language and Europe. The rest go to the newest.
+const START_COUNTRY: usize = 2;
+const START_LANG: usize = 2;
+const START_GLOBAL: usize = 1;
+/// Older items get no kept place, so a quiet group does not hold old news in the box
+const START_FRESH_MS: i64 = 30 * 24 * HOUR_MS;
+
+/// Items of the start page box, newest first and each once: `groups` are lists (newest first)
+/// with the number of places kept for them, see [`START_ITEMS`]
+fn mix<'a>(groups: &[(Vec<&'a NewsRow>, usize)], now: i64) -> Vec<&'a NewsRow> {
+    let mut picked: Vec<&NewsRow> = vec![];
+    let add = |picked: &mut Vec<&'a NewsRow>, i: &'a NewsRow| {
+        if picked.len() < START_ITEMS && picked.iter().all(|p| p.id != i.id) {
+            picked.push(i);
+        }
+    };
+    for (rows, kept) in groups {
+        for i in rows.iter().take(*kept) {
+            if i.published >= now - START_FRESH_MS {
+                add(&mut picked, i);
+            }
+        }
+    }
+    let newest_first =
+        |a: &&NewsRow, b: &&NewsRow| b.published.cmp(&a.published).then_with(|| a.id.cmp(&b.id));
+    let mut rest: Vec<&NewsRow> = groups.iter().flat_map(|g| g.0.iter().copied()).collect();
+    rest.sort_by(newest_first);
+    for i in rest {
+        add(&mut picked, i);
+    }
+    picked.sort_by(newest_first);
+    picked
+}
+
+/// The news box of the start page: news about Europe, about `country` (the zone shown on the
+/// page, `None` when the visitor has not picked one and the language does not point to one)
+/// and news written in the visitor's language, whatever country it is about
+pub(super) async fn start(
+    st: &WebState,
+    lang: &str,
+    country: Option<&'static Country>,
+    ctx: &mut Map<String, Value>,
+) -> Result<(), Response> {
+    let get = |f: NewsFilter| async move { data::news(&st.app, f).await.map_err(internal) };
+    let global = get(filter(Scope::Europe, START_ITEMS, None)).await?;
+    let written = get(NewsFilter {
+        lang: LANGUAGES.iter().copied().find(|l| *l == lang),
+        limit: START_ITEMS,
+        ..Default::default()
+    })
+    .await?;
+    let local = match country {
+        Some(c) => get(filter(Scope::Country(c.id), START_ITEMS, None)).await?,
+        None => Default::default(),
+    };
+    // News about the country is shown in any language it has: the zone was asked for. News
+    // about Europe is shown in the visitor's language or English.
+    let any = news::Fallback::Any;
+    let groups = [
+        (local.iter().collect(), START_COUNTRY),
+        (written.iter().collect(), START_LANG),
+        (
+            global
+                .iter()
+                .filter(|i| news::text_lang(i, lang, news::Fallback::English).is_some())
+                .collect(),
+            START_GLOBAL,
+        ),
+    ];
+    let list: Vec<Value> = mix(&groups, now_ms())
+        .into_iter()
+        .filter_map(|i| card(st, lang, i, any))
+        .collect();
+    // The linked lists show other languages too when their latest news is in one
+    let more = |path: String, items: &[NewsRow]| {
+        let foreign = items
+            .iter()
+            .any(|i| news::text_lang(i, lang, news::Fallback::None).is_none());
+        if foreign {
+            path + ALL_LANGS_Q
+        } else {
+            path
+        }
+    };
+    let i18n = &st.app.i18n;
+    let country_link = country.filter(|_| !local.is_empty()).map(|c| {
+        let cname = i18n.t(lang, &format!("countries.{}", c.id));
+        json!({
+            "url": more(format!("/news/{}", c.id), &local),
+            "title": i18n.tf(lang, "pages.news.country_title", &[("country", &cname)]),
+        })
+    });
+    ctx.insert(
+        "news".into(),
+        json!({
+            "items": list,
+            "more": more("/news".into(), &global),
+            "country": country.map(|c| c.id).unwrap_or_default(),
+            "country_link": country_link,
+            "show_country": true,
+        }),
+    );
+    ctx.insert("feed".into(), json!(feed_url(Scope::Europe, lang)));
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct LatestQuery {
+    #[serde(default)]
+    area: String,
+}
+
+/// `/news/latest?area=SE4&lang=sv`: the news box of the start page as html, for a zone picked
+/// on the map. The page itself is rendered before the server knows the zone.
+pub async fn latest_box(
+    State(st): State<WebState>,
+    uri: Uri,
+    headers: HeaderMap,
+    Query(q): Query<LatestQuery>,
+) -> PageResult {
+    let Some((country, _)) = find_area(&q.area) else {
+        return Ok((StatusCode::NOT_FOUND, "unknown area").into_response());
+    };
+    let lang = detect_lang(&uri, &headers);
+    let mut ctx = Map::new();
+    ctx.insert("lang".into(), json!(lang));
+    start(&st, &lang, Some(country), &mut ctx).await?;
+    let mut res = render(&st, "news_box.html", Value::Object(ctx))?;
+    res.headers_mut()
+        .insert("x-robots-tag", header::HeaderValue::from_static("noindex"));
+    res.extensions_mut().insert(KeepSiteLang);
+    Ok(res)
 }
 
 fn feed_url(scope: Scope, lang: &str) -> String {
@@ -633,6 +746,7 @@ pub async fn api_list(State(st): State<WebState>, Query(q): Query<ApiQuery>) -> 
     let f = NewsFilter {
         area,
         country,
+        lang: None,
         day,
         // Items have importance 1-3
         min_importance: q.min_importance.unwrap_or(0).clamp(0, 4),

@@ -13,7 +13,8 @@ those items are removed by migration 9 when upgrading).
 | `/news/{id}` | One item, with `NewsArticle` and `BreadcrumbList` structured data |
 | `/news/feed.xml?lang=sv` | Atom feed of the global news; `&country=sv` or `&area=SE3` for a country or zone |
 | `/api/v2/news` | JSON, see below |
-| start, country and zone pages | a box with the latest global, country or zone items, and the feed in `<head>` |
+| start page | a box with a mix of global news, news about the zone's country and news in the visitor's language, see below |
+| country and zone pages | a box with the latest country or zone items, and the feed in `<head>` |
 
 Every page takes `?lang=` like the rest of the site. Items of importance 2 or more are indexed by search engines; those
 of the last 30 days are in `sitemap.xml`. Routine items (importance 1) get `noindex, follow`. The list pages are in
@@ -68,7 +69,14 @@ Adds an item, or replaces the one with the same `day` and `slug`. The first publ
 | `facts` | no | any JSON, kept with the item and returned by `/api/v2/news` |
 | `ai_generated` | no | `true` when the text was written by an AI system, default `false`; shown as an "AI-generated" label on the site and returned by `/api/v2/news` |
 
-Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed. When there are fewer global items than the start page box holds, it is filled up with the latest country and zone items in the visitor's language or English.
+Without `area` and `country` the item is **global** and appears on `/news`, the start page and the global feed.
+
+The start page box holds 6 items, newest first, from three groups: news about the country of the zone shown on the
+page (in any language it has), news written in the visitor's language about any country, and global news (in the
+visitor's language or English). 2, 2 and 1 places are kept for the groups when they have items from the last 30
+days, and the newest of all three take the rest. The page is rendered for the default zone of the language (none for
+English); when the visitor has picked a zone in another country, the page asks for `/news/latest?area=PL&lang=sv`,
+the same box as html.
 With them it appears for that country or zone only.
 
 **An item exists in the languages it has texts for**, and `hreflang` lists only those. Where it is shown in other
