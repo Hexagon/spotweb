@@ -2106,8 +2106,14 @@ async fn spot_api_converts_with_the_rate_of_each_day() {
         "/api/v2/spot?period=total&area=SE1&startDate={yesterday}&endDate={today}&currency=SEK"
     );
     let total = data(&get(&app, &m).await.1)[0];
+    // Every interval weighs the same, and a day has 23 or 25 hours when the clocks change
+    let hours = |d| {
+        let (start, end) = crate::timeutil::day_range(&tz, d);
+        ((end + 1 - start) / crate::timeutil::HOUR_MS) as f64
+    };
+    let (h0, h1) = (hours(yesterday), hours(today));
     assert!(
-        (total - (daily[0] + daily[1]) / 2.0).abs() < 1e-6,
+        (total - (daily[0] * h0 + daily[1] * h1) / (h0 + h1)).abs() < 1e-6,
         "{total}"
     );
     let (_, body, _) = get(&app, &format!("{q}&currency=SEK&rates=weekly")).await;
