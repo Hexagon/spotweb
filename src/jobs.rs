@@ -671,10 +671,11 @@ async fn area_prices(
     app: App,
     country: &'static Country,
     area: &'static Area,
+    now: Timestamp,
 ) -> anyhow::Result<PriceResult> {
     let tz = country.timezone();
     // Up to and including tomorrow
-    let end = day_ahead_end(&tz, now_ms(), 2);
+    let end = day_ahead_end(&tz, now.as_millisecond(), 2);
     let name = area.name;
     let max = app
         .db
@@ -690,7 +691,7 @@ async fn area_prices(
     // intervals); yesterday, today and tomorrow are fetched again while they are not complete.
     // `price_fetch_start` only looks at the latest interval, so a day-ahead publication with its
     // last hour but not every interval before it would otherwise wait until the day has begun.
-    let recent = add_days(today(&tz), -1).max(app.cfg.history_start);
+    let recent = add_days(local_date(&tz, now.as_millisecond()), -1).max(app.cfg.history_start);
     let gap = stored_incomplete_days(&app, name, &tz, recent, end.timestamp().as_millisecond())
         .await?
         .first()
@@ -699,7 +700,7 @@ async fn area_prices(
     let Some(mut start_date) = [after_latest, gap].into_iter().flatten().min() else {
         return Ok(res);
     };
-    if !day_ahead_published(start_date, Timestamp::now()) {
+    if !day_ahead_published(start_date, now) {
         res.waiting = true;
         return Ok(res);
     }
@@ -737,7 +738,9 @@ async fn area_prices(
 
 async fn update_prices(app: &App) -> anyhow::Result<Outcome> {
     let results = for_each_area(Job::Prices, |country, area| {
-        area_prices(app.clone(), country, area)
+        let app = app.clone();
+        // The time when the area's turn comes, not when the job started
+        async move { area_prices(app, country, area, Timestamp::now()).await }
     })
     .await;
     let skipped = results
@@ -2577,7 +2580,8 @@ mod tests {
         let app = test_app(mock.clone()).await;
         let calls = |a: &str| mock.calls.lock().get(eic(a)).copied().unwrap_or(0);
         let tz = stockholm();
-        let tomorrow = local_midnight(&tz, add_days(today(&tz), 1))
+        let day = today(&tz);
+        let tomorrow = local_midnight(&tz, add_days(day, 1))
             .timestamp()
             .as_millisecond();
         // Today stored, and of tomorrow every other hour and the last one
@@ -2602,13 +2606,29 @@ mod tests {
             .await
             .unwrap();
 
+        // The time is given, so that the result does not depend on when the test runs
+        let (country, area) = COUNTRIES
+            .iter()
+            .flat_map(|c| c.areas.iter().map(move |a| (c, a)))
+            .find(|(_, a)| a.name == "SE1")
+            .unwrap();
+        let prices_at =
+            |h, m| area_prices(app.clone(), country, area, after_midnight(&tz, day, h, m));
+
+        // Before the auction nothing can have been published for tomorrow: not asked for
+        let r = prices_at(10, 59).await.unwrap();
+        assert!(r.waiting);
+        assert_eq!(calls("SE1"), 0);
+
         // The last hour of tomorrow is stored, but the day is not complete (one retry in the mock)
-        run(&app, Job::Prices, false).await.unwrap();
+        let r = prices_at(13, 15).await.unwrap();
+        assert!(!r.waiting);
         assert_eq!(calls("SE1"), 2);
         assert_eq!(count().await.unwrap(), all.len());
 
         // Complete now: not fetched again
-        run(&app, Job::Prices, false).await.unwrap();
+        let r = prices_at(13, 15).await.unwrap();
+        assert_eq!(r.requests, 0);
         assert_eq!(calls("SE1"), 2);
     }
 }
